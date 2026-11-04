@@ -1,0 +1,232 @@
+package com.example.letsgoapp.core.network
+
+import com.example.letsgoapp.core.constants.ApiConstants
+import com.example.letsgoapp.data.remote.dto.*
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Response
+import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
+import retrofit2.http.*
+import okhttp3.MultipartBody
+import java.util.concurrent.TimeUnit
+
+interface ApiService {
+    @POST("auth/login")
+    suspend fun login(@Body request: LoginRequest): Response<LoginResponse>
+
+    @POST("auth/change-password")
+    suspend fun changePassword(@Body request: ChangePasswordRequest): Response<ChangePasswordResponse>
+
+    @POST("auth/provision-warehouse-officers")
+    suspend fun provisionWarehouseOfficerAccounts(): Response<OfficerAccountProvisioningResponse>
+
+    @POST("auth/reset-pending-warehouse-officer-passwords")
+    suspend fun resetPendingWarehouseOfficerPasswords(): Response<OfficerAccountProvisioningResponse>
+
+    @GET("items/{code}")
+    suspend fun getItemByCode(
+        @Path("code") code: String,
+        @Query("warehouse_id") warehouseId: String? = null
+    ): Response<ItemDetailResponse>
+
+    @GET("items")
+    suspend fun searchItems(
+        @Query("q") query: String = "",
+        @Query("category_id") categoryId: Int? = null,
+        @Query("limit") limit: Int = 30
+    ): Response<ItemListResponse>
+
+    @POST("transactions/create")
+    suspend fun createTransaction(
+        @Body request: CreateTransactionRequest
+    ): Response<TransactionResponse>
+
+    @POST("opname/submit")
+    suspend fun submitOpname(
+        @Body request: SubmitOpnameRequest
+    ): Response<OpnameResponse>
+
+    @GET("master/dashboard-summary")
+    suspend fun getDashboardSummary(
+        @Query("warehouse_id") warehouseId: String? = null
+    ): Response<DashboardSummaryResponse>
+
+    @GET("transactions")
+    suspend fun getTransactions(
+        @Query("doc_type") docType: String? = null,
+        @Query("status") status: String? = null,
+        @Query("warehouse_id") warehouseId: String? = null,
+        @Query("limit") limit: Int = 20,
+        @Query("page") page: Int = 1,
+        @Query("start_date") startDate: String? = null,
+        @Query("end_date") endDate: String? = null,
+        @Query("q") query: String? = null
+    ): Response<TransactionListResponse>
+
+    @GET("transactions/{id}")
+    suspend fun getTransactionDetail(
+        @Path("id") transactionId: String,
+        @Query("warehouse_id") warehouseId: String? = null
+    ): Response<TransactionDetailResponse>
+
+    @PATCH("transactions/{id}")
+    suspend fun updateTransaction(
+        @Path("id") transactionId: String,
+        @Query("warehouse_id") warehouseId: String? = null,
+        @Body request: Map<String, @JvmSuppressWildcards Any>
+    ): Response<TransactionWorkflowResponse>
+
+    @POST("transactions/{id}/cancel")
+    suspend fun cancelTransaction(
+        @Path("id") transactionId: String,
+        @Query("warehouse_id") warehouseId: String? = null,
+        @Body request: CancelTransactionRequest
+    ): Response<TransactionWorkflowResponse>
+
+    @POST("transactions/{id}/workflow")
+    suspend fun advanceTransactionWorkflow(
+        @Path("id") transactionId: String,
+        @Query("warehouse_id") warehouseId: String? = null,
+        @Body request: Map<String, @JvmSuppressWildcards Any>
+    ): Response<TransactionWorkflowResponse>
+
+    @GET("transactions/{id}/qr")
+    suspend fun getTransactionQr(
+        @Path("id") transactionId: String,
+        @Query("warehouse_id") warehouseId: String? = null
+    ): Response<TransactionQrResponse>
+
+    @Multipart
+    @POST("transactions/{id}/photo")
+    suspend fun uploadTransactionPhoto(
+        @Path("id") transactionId: String,
+        @Query("warehouse_id") warehouseId: String? = null,
+        @Part file: MultipartBody.Part
+    ): Response<TransactionPhotoUploadResponse>
+
+    @Multipart
+    @POST("transactions/{id}/signatures/{stage}")
+    suspend fun uploadTransactionSignature(
+        @Path("id") transactionId: String,
+        @Path("stage") stage: String,
+        @Query("warehouse_id") warehouseId: String? = null,
+        @Part file: MultipartBody.Part
+    ): Response<TransactionPhotoUploadResponse>
+
+    @GET("transactions/export-xlsx")
+    @Streaming
+    suspend fun exportTransactionsXlsx(
+        @Query("doc_type") docType: String? = null,
+        @Query("warehouse_id") warehouseId: String? = null,
+        @Query("start_date") startDate: String? = null,
+        @Query("end_date") endDate: String? = null,
+        @Query("q") query: String? = null
+    ): Response<okhttp3.ResponseBody>
+
+    @GET("inventories/export-stock-xlsx")
+    @Streaming
+    suspend fun exportStockXlsx(
+        @Query("warehouse_id") warehouseId: String? = null,
+        @Query("q") query: String? = null,
+        @Query("category_name") categoryName: String? = null
+    ): Response<okhttp3.ResponseBody>
+
+    @GET("inventories")
+    suspend fun getInventories(
+        @Query("warehouse_id") warehouseId: String? = null,
+        @Query("q") query: String? = null,
+        @Query("limit") limit: Int = 100,
+        @Query("page") page: Int = 1
+    ): Response<InventoryStockResponse>
+
+    // Master Dropdown Endpoints
+    @GET("master/warehouses")
+    suspend fun getWarehouses(): Response<MasterWarehousesResponse>
+
+    @GET("master/contracts")
+    suspend fun getContracts(@Query("type") type: String? = null): Response<MasterContractsResponse>
+
+    @GET("master/officers")
+    suspend fun getOfficers(@Query("position") position: String? = null): Response<MasterOfficersResponse>
+
+    @GET("master/categories")
+    suspend fun getCategories(): Response<MasterCategoriesResponse>
+
+    @GET("master/functions-works")
+    suspend fun getFunctionsWorks(): Response<MasterFunctionsWorksResponse>
+
+    @GET("master/units")
+    suspend fun getUnits(): Response<MasterUnitsResponse>
+
+    @GET("master/vendors")
+    suspend fun getVendors(): Response<MasterVendorsResponse>
+
+    @GET("inventories/reorder-point")
+    suspend fun getReorderPoint(
+        @Query("warehouse_id") warehouseId: String? = null,
+        @Query("q") query: String? = null,
+        @Query("limit") limit: Int = 100
+    ): Response<ReorderPointResponseDto>
+
+    @GET("inventories/reorder-point/export-xlsx")
+    @Streaming
+    suspend fun exportReorderPointXlsx(
+        @Query("warehouse_id") warehouseId: String? = null,
+        @Query("q") query: String? = null
+    ): Response<okhttp3.ResponseBody>
+
+    @GET("master/monitoring-analytics")
+    suspend fun getMonitoringAnalytics(
+        @Query("warehouse_id") warehouseId: String? = null
+    ): Response<MonitoringAnalyticsResponse>
+
+    // Master Data Create Endpoints
+    @POST("items/create")
+    suspend fun createItem(@Body request: CreateItemRequest): Response<CreateItemResponse>
+
+    @POST("master/units/create")
+    suspend fun createUnit(@Body request: CreateUnitRequest): Response<CreateUnitResponse>
+
+    @POST("master/vendors/create")
+    suspend fun createVendor(@Body request: CreateVendorRequest): Response<CreateVendorResponse>
+}
+
+data class CancelTransactionRequest(
+    @com.google.gson.annotations.SerializedName("reason") val reason: String
+)
+
+object ApiClient {
+    private val logging = HttpLoggingInterceptor().apply {
+        level = HttpLoggingInterceptor.Level.NONE
+    }
+
+    @Volatile
+    private var accessToken: String? = null
+
+    fun setAccessToken(token: String?) {
+        accessToken = token?.takeIf(String::isNotBlank)
+    }
+
+    private val okHttpClient = OkHttpClient.Builder()
+        .addInterceptor(logging)
+        .addInterceptor { chain ->
+            val request = chain.request().newBuilder()
+            accessToken?.let { token ->
+                request.header("Authorization", "Bearer $token")
+            }
+            chain.proceed(request.build())
+        }
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    val apiService: ApiService by lazy {
+        Retrofit.Builder()
+            .baseUrl(ApiConstants.BASE_URL)
+            .client(okHttpClient)
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+            .create(ApiService::class.java)
+    }
+}
