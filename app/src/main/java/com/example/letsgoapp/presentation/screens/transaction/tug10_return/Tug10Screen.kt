@@ -303,6 +303,18 @@ fun Tug10Screen(
                                 Toast.makeText(context, "Harap isi nama Penerima!", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
+                            val inspectorName = selectedPemeriksa?.officerName?.trim().orEmpty()
+                            val recipientName = inputPenerima.trim()
+                            if (inspectorName.replace(Regex("\\s+"), " ")
+                                    .equals(recipientName.replace(Regex("\\s+"), " "), ignoreCase = true)
+                            ) {
+                                Toast.makeText(
+                                    context,
+                                    "Pemeriksa dan Penerima harus merupakan orang yang berbeda.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                return@Button
+                            }
                             if (itemsList.isEmpty()) {
                                 Toast.makeText(context, "Tambahkan minimal 1 material barang yang dikembalikan!", Toast.LENGTH_SHORT).show()
                                 return@Button
