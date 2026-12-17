@@ -1,5 +1,8 @@
 package com.example.letsgoapp.core.network
 
+import com.example.letsgoapp.BuildConfig
+import com.example.letsgoapp.core.cache.LocalCatalogCache
+import com.example.letsgoapp.core.cache.ScreenSnapshotCache
 import com.example.letsgoapp.core.constants.ApiConstants
 import com.example.letsgoapp.data.remote.dto.*
 import okhttp3.OkHttpClient
@@ -9,6 +12,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.*
 import okhttp3.MultipartBody
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 interface ApiService {
@@ -34,7 +38,8 @@ interface ApiService {
     suspend fun searchItems(
         @Query("q") query: String = "",
         @Query("category_id") categoryId: Int? = null,
-        @Query("limit") limit: Int = 30
+        @Query("limit") limit: Int = 30,
+        @Query("page") page: Int = 1
     ): Response<ItemListResponse>
 
     @POST("transactions/create")
@@ -61,7 +66,8 @@ interface ApiService {
         @Query("page") page: Int = 1,
         @Query("start_date") startDate: String? = null,
         @Query("end_date") endDate: String? = null,
-        @Query("q") query: String? = null
+        @Query("q") query: String? = null,
+        @Query("include_items") includeItems: Boolean = true
     ): Response<TransactionListResponse>
 
     @GET("transactions/{id}")
@@ -206,16 +212,47 @@ object ApiClient {
 
     fun setAccessToken(token: String?) {
         accessToken = token?.takeIf(String::isNotBlank)
+        if (accessToken == null) {
+            ScreenSnapshotCache.clear()
+            LocalCatalogCache.clear()
+        }
     }
 
     private val okHttpClient = OkHttpClient.Builder()
         .addInterceptor(logging)
         .addInterceptor { chain ->
+            val startedAt = System.nanoTime()
+            try {
+                val response = chain.proceed(chain.request())
+                if (BuildConfig.DEBUG) {
+                    val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+                    android.util.Log.d("LetsGoApiTiming", "${response.request.method} HTTP ${response.code} ${elapsedMs}ms")
+                }
+                response
+            } catch (error: IOException) {
+                if (BuildConfig.DEBUG) {
+                    val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+                    android.util.Log.w("LetsGoApiTiming", "${chain.request().method} network failure after ${elapsedMs}ms")
+                }
+                throw error
+            }
+        }
+        .addInterceptor { chain ->
             val request = chain.request().newBuilder()
             accessToken?.let { token ->
                 request.header("Authorization", "Bearer $token")
             }
-            chain.proceed(request.build())
+            val authorizedRequest = request.build()
+            val response = chain.proceed(authorizedRequest)
+            val path = authorizedRequest.url.encodedPath
+            if (response.isSuccessful && authorizedRequest.method != "GET" &&
+                (path.contains("/transactions") || path.contains("/inventories") ||
+                    path.contains("/opname") || path.contains("/items"))
+            ) {
+                ScreenSnapshotCache.clear()
+                if (path.contains("/items")) LocalCatalogCache.clear()
+            }
+            response
         }
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)

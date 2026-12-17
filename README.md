@@ -11,3 +11,7 @@ Release builds disable cleartext traffic. Set the HTTPS API URL when building a 
 ```
 
 The app sends the login JWT as a bearer token for subsequent API calls and keeps it in memory only; signing out clears it. Apply the documented database changes in the backend project before deploying the matching API.
+
+Read-only transaction and inventory lists load in pages and keep a short-lived in-memory snapshot so revisiting a screen can show its last result while refreshing. The material catalog also caches its first page in Room for fast startup; it stores only material fields, is scoped by warehouse and search, expires after 24 hours, and is cleared on sign-out or after a material is created. Transaction and inventory snapshots are memory-only.
+
+Debug builds also emit request duration and HTTP status to Logcat under `LetsGoApiTiming`, without logging request URLs or payloads. Use this to compare API latency on a representative device and backend dataset.

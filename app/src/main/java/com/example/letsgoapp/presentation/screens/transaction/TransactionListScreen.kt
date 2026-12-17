@@ -4,9 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -15,8 +17,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.cache.ScreenSnapshotCache
+import com.example.letsgoapp.core.cache.TransactionListSnapshot
 import com.example.letsgoapp.data.remote.dto.TransactionItemDto
 import com.example.letsgoapp.ui.theme.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -27,41 +34,93 @@ fun TransactionListScreen(
     onNavigateToTug5: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     var transactions by remember { mutableStateOf<List<TransactionItemDto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var isLoadingMore by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
+    var currentPage by remember { mutableIntStateOf(0) }
+    var totalPages by remember { mutableIntStateOf(1) }
+    var totalTransactions by remember { mutableIntStateOf(0) }
     val tabs = listOf("Semua", "Penerimaan", "Permintaan")
+    val cacheKey = "transactions:${userWarehouseId.orEmpty()}:$selectedTab"
 
-    fun loadData() {
-        isLoading = true
+    suspend fun loadData(reset: Boolean) {
+        val targetPage = if (reset) 1 else currentPage + 1
+        if (!reset && (isLoadingMore || targetPage > totalPages)) return
+        if (reset) {
+            isLoading = transactions.isEmpty()
+        } else {
+            isLoadingMore = true
+        }
         errorMessage = null
-        coroutineScope.launch {
-            try {
-                val docType = when (selectedTab) {
-                    1 -> "TUG3_4_PENERIMAAN"
-                    2 -> "TUG5_PERMINTAAN"
-                    else -> null
-                }
-                val res = ApiClient.apiService.getTransactions(
-                    docType = docType,
-                    warehouseId = userWarehouseId
-                )
-                if (res.isSuccessful && res.body()?.success == true) {
-                    transactions = res.body()?.transactions ?: emptyList()
-                } else {
-                    errorMessage = "Gagal memuat data transaksi"
-                }
-            } catch (e: Exception) {
-                errorMessage = "Koneksi gagal: ${e.localizedMessage}"
-            } finally {
-                isLoading = false
+        try {
+            val docType = when (selectedTab) {
+                1 -> "TUG3_4_PENERIMAAN"
+                2 -> "TUG5_PERMINTAAN"
+                else -> null
             }
+            val response = ApiClient.apiService.getTransactions(
+                docType = docType,
+                warehouseId = userWarehouseId,
+                limit = 30,
+                page = targetPage,
+                includeItems = false
+            )
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                val pageItems = body.transactions
+                transactions = if (reset) {
+                    pageItems
+                } else {
+                    (transactions + pageItems).distinctBy(TransactionItemDto::id)
+                }
+                currentPage = body.pagination?.page ?: targetPage
+                totalPages = (body.pagination?.totalPages ?: currentPage).coerceAtLeast(currentPage)
+                totalTransactions = body.pagination?.total ?: transactions.size
+                ScreenSnapshotCache.putTransaction(
+                    cacheKey,
+                    TransactionListSnapshot(transactions, currentPage, totalPages, totalTransactions, pageSize = 30)
+                )
+            } else {
+                errorMessage = "Gagal memuat data transaksi"
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            errorMessage = "Koneksi gagal: ${error.localizedMessage}"
+        } finally {
+            isLoading = false
+            isLoadingMore = false
         }
     }
 
     LaunchedEffect(selectedTab, userWarehouseId) {
-        loadData()
+        listState.scrollToItem(0)
+        val cached = ScreenSnapshotCache.transaction(cacheKey)
+        transactions = cached?.items.orEmpty()
+        currentPage = cached?.page ?: 0
+        totalPages = cached?.totalPages ?: 1
+        totalTransactions = cached?.total ?: 0
+        isLoading = transactions.isEmpty()
+        loadData(reset = true)
+    }
+
+    LaunchedEffect(listState, transactions.size, currentPage, totalPages) {
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        }
+            .distinctUntilChanged()
+            .collect { lastVisibleItem ->
+                if (
+                    lastVisibleItem >= transactions.size - 3 &&
+                    transactions.isNotEmpty() &&
+                    currentPage < totalPages
+                ) {
+                    loadData(reset = false)
+                }
+            }
     }
 
     Scaffold(
@@ -103,26 +162,48 @@ fun TransactionListScreen(
             }
 
             // Body List
-            if (isLoading) {
+            if (isLoading && transactions.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = PlnVibrantCyan)
                 }
-            } else if (errorMessage != null) {
+            } else if (errorMessage != null && transactions.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(errorMessage ?: "", color = StatusRedText, fontSize = 12.sp)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Button(onClick = { loadData() }, colors = ButtonDefaults.buttonColors(containerColor = PlnDeepCyan)) {
+                        Button(
+                            onClick = { coroutineScope.launch { loadData(reset = true) } },
+                            colors = ButtonDefaults.buttonColors(containerColor = PlnDeepCyan)
+                        ) {
                             Text("Coba Lagi", fontSize = 12.sp)
                         }
                     }
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    item {
+                        Text(
+                            "$totalTransactions transaksi",
+                            color = PlnTextMuted,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                    if (errorMessage != null) {
+                        item {
+                            Text(
+                                errorMessage ?: "",
+                                color = StatusRedText,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
                     if (transactions.isEmpty()) {
                         item {
                             Text(
@@ -183,6 +264,16 @@ fun TransactionListScreen(
                                         )
                                         Text(text = tx.transactionDate ?: "-", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
+                                }
+                            }
+                        }
+                        if (isLoadingMore) {
+                            item {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(color = PlnVibrantCyan)
                                 }
                             }
                         }

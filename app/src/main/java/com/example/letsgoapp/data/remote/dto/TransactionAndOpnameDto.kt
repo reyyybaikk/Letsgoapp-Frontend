@@ -69,7 +69,11 @@ data class OpnameResponse(
 data class ItemListResponse(
     @SerializedName("success") val success: Boolean,
     @SerializedName("total") val total: Int,
-    @SerializedName("items") val items: List<MaterialItemDto>
+    @SerializedName("items") val items: List<MaterialItemDto>,
+    @SerializedName("page") val page: Int = 1,
+    @SerializedName("limit") val limit: Int = 30,
+    @SerializedName("total_pages") val totalPages: Int = 1,
+    @SerializedName("has_more") val hasMore: Boolean = false
 )
 
 // Response Dashboard Summary

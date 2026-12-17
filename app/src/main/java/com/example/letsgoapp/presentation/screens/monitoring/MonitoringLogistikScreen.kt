@@ -12,12 +12,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,9 +30,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.cache.InventoryListSnapshot
+import com.example.letsgoapp.core.cache.ScreenSnapshotCache
+import com.example.letsgoapp.core.cache.TransactionListSnapshot
 import com.example.letsgoapp.data.remote.dto.*
 import com.example.letsgoapp.ui.theme.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -51,6 +60,7 @@ fun MonitoringLogistikScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     val calendar = Calendar.getInstance()
     val sdf = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
     val numberFormat = remember { NumberFormat.getNumberInstance(Locale("id", "ID")) }
@@ -101,51 +111,114 @@ fun MonitoringLogistikScreen(
     var searchQuery by remember { mutableStateOf("") }
 
     var isLoading by remember { mutableStateOf(true) }
+    var isLoadingMore by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var currentPage by remember { mutableIntStateOf(0) }
+    var totalPages by remember { mutableIntStateOf(1) }
+    var totalRows by remember { mutableIntStateOf(0) }
+    var dataLoadJob by remember { mutableStateOf<Job?>(null) }
+    var dataLoadGeneration by remember { mutableIntStateOf(0) }
 
     // Data States
     var transactionsList by remember { mutableStateOf<List<TransactionItemDto>>(emptyList()) }
     var inventoryList by remember { mutableStateOf<List<InventoryStockItemDto>>(emptyList()) }
 
     // DatePicker Dialogs
-    val startDatePicker = DatePickerDialog(
-        context,
-        { _, year, month, dayOfMonth ->
-            val sel = Calendar.getInstance().apply { set(year, month, dayOfMonth) }
-            startDate = sdf.format(sel.time)
-        },
-        calendar.get(Calendar.YEAR),
-        calendar.get(Calendar.MONTH),
-        calendar.get(Calendar.DAY_OF_MONTH)
-    )
+    val startDatePicker = remember(context) {
+        DatePickerDialog(
+            context,
+            { _, year, month, dayOfMonth ->
+                val sel = Calendar.getInstance().apply { set(year, month, dayOfMonth) }
+                startDate = sdf.format(sel.time)
+            },
+            calendar.get(Calendar.YEAR),
+            calendar.get(Calendar.MONTH),
+            calendar.get(Calendar.DAY_OF_MONTH)
+        )
+    }
 
-    val endDatePicker = DatePickerDialog(
-        context,
-        { _, year, month, dayOfMonth ->
-            val sel = Calendar.getInstance().apply { set(year, month, dayOfMonth) }
-            endDate = sdf.format(sel.time)
-        },
-        calendar.get(Calendar.YEAR),
-        calendar.get(Calendar.MONTH),
-        calendar.get(Calendar.DAY_OF_MONTH)
-    )
+    val endDatePicker = remember(context) {
+        DatePickerDialog(
+            context,
+            { _, year, month, dayOfMonth ->
+                val sel = Calendar.getInstance().apply { set(year, month, dayOfMonth) }
+                endDate = sdf.format(sel.time)
+            },
+            calendar.get(Calendar.YEAR),
+            calendar.get(Calendar.MONTH),
+            calendar.get(Calendar.DAY_OF_MONTH)
+        )
+    }
 
-    // Load Data Real
-    fun fetchData() {
-        isLoading = true
+    val cacheKey = listOf(
+        categoryKey.uppercase(),
+        selectedWarehouseId.orEmpty(),
+        startDate,
+        endDate,
+        searchQuery.trim()
+    ).joinToString("|")
+
+    fun fetchData(reset: Boolean = true) {
+        if (!reset && isLoadingMore) return
+        val targetPage = if (reset) 1 else currentPage + 1
+        if (!reset && targetPage > totalPages) return
+
+        if (reset) {
+            dataLoadGeneration++
+            dataLoadJob?.cancel()
+            val cached = if (isStockCategory) {
+                ScreenSnapshotCache.inventory(cacheKey)?.also { snapshot ->
+                    inventoryList = snapshot.items
+                    currentPage = snapshot.page
+                    totalPages = snapshot.totalPages
+                    totalRows = snapshot.total
+                }
+            } else {
+                ScreenSnapshotCache.transaction(cacheKey)?.also { snapshot ->
+                    transactionsList = snapshot.items
+                    currentPage = snapshot.page
+                    totalPages = snapshot.totalPages
+                    totalRows = snapshot.total
+                }
+            }
+            if (cached == null) {
+                inventoryList = emptyList()
+                transactionsList = emptyList()
+                currentPage = 0
+                totalPages = 1
+                totalRows = 0
+            }
+            isLoading = if (isStockCategory) inventoryList.isEmpty() else transactionsList.isEmpty()
+        } else {
+            dataLoadGeneration++
+        }
+        val generation = dataLoadGeneration
+        if (!reset) {
+            isLoadingMore = true
+        }
         errorMessage = null
-        coroutineScope.launch {
+        dataLoadJob = coroutineScope.launch {
             try {
                 if (isStockCategory) {
-                    val catName = if (categoryKey.equals("ALKER", ignoreCase = true)) "Alat Kerja" else null
                     val res = ApiClient.apiService.getInventories(
                         warehouseId = selectedWarehouseId,
                         query = searchQuery.ifBlank { null },
-                        limit = 100
+                        limit = 50,
+                        page = targetPage
                     )
-                    if (res.isSuccessful && res.body()?.success == true) {
-                        inventoryList = res.body()?.inventories ?: emptyList()
+                    val body = res.body()
+                    if (res.isSuccessful && body?.success == true) {
+                        val pageItems = body.inventories
+                        inventoryList = if (reset) pageItems else
+                            (inventoryList + pageItems).distinctBy(InventoryStockItemDto::id)
+                        currentPage = body.page
+                        totalRows = body.total
+                        totalPages = if (body.total == 0) 1 else (body.total + body.limit - 1) / body.limit
+                        ScreenSnapshotCache.putInventory(
+                            cacheKey,
+                            InventoryListSnapshot(inventoryList, currentPage, totalPages, totalRows, pageSize = 50)
+                        )
                     } else {
                         errorMessage = "Gagal memuat persediaan logistik"
                     }
@@ -156,24 +229,59 @@ fun MonitoringLogistikScreen(
                         startDate = startDate.ifBlank { null },
                         endDate = endDate.ifBlank { null },
                         query = searchQuery.ifBlank { null },
-                        limit = 100
+                        limit = 50,
+                        page = targetPage,
+                        includeItems = false
                     )
-                    if (res.isSuccessful && res.body()?.success == true) {
-                        transactionsList = res.body()?.transactions ?: emptyList()
+                    val body = res.body()
+                    if (res.isSuccessful && body?.success == true) {
+                        val pageItems = body.transactions
+                        transactionsList = if (reset) pageItems else
+                            (transactionsList + pageItems).distinctBy(TransactionItemDto::id)
+                        currentPage = body.pagination?.page ?: targetPage
+                        totalRows = body.pagination?.total ?: transactionsList.size
+                        totalPages = (body.pagination?.totalPages ?: currentPage).coerceAtLeast(currentPage)
+                        ScreenSnapshotCache.putTransaction(
+                            cacheKey,
+                            TransactionListSnapshot(transactionsList, currentPage, totalPages, totalRows, pageSize = 50)
+                        )
                     } else {
                         errorMessage = "Gagal memuat data transaksi"
                     }
                 }
-            } catch (e: Exception) {
-                errorMessage = "Gagal koneksi: ${e.localizedMessage ?: "Cek server backend"}"
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                errorMessage = "Gagal koneksi: ${error.localizedMessage ?: "Cek server backend"}"
             } finally {
-                isLoading = false
+                if (generation == dataLoadGeneration) {
+                    isLoading = false
+                    isLoadingMore = false
+                }
             }
         }
     }
 
     LaunchedEffect(startDate, endDate, selectedWarehouseId) {
+        listState.scrollToItem(0)
         fetchData()
+    }
+
+    LaunchedEffect(searchQuery) {
+        listState.scrollToItem(0)
+    }
+
+    LaunchedEffect(listState, inventoryList.size, transactionsList.size, currentPage, totalPages, isStockCategory) {
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        }
+            .distinctUntilChanged()
+            .collect {
+                val loadedCount = if (isStockCategory) inventoryList.size else transactionsList.size
+                if (loadedCount > 0 && it >= loadedCount - 3 && currentPage < totalPages) {
+                    fetchData(reset = false)
+                }
+            }
     }
 
     // Fungsi Export XLSX
@@ -506,7 +614,7 @@ fun MonitoringLogistikScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isStockCategory) "${inventoryList.size} Material terdata" else "${transactionsList.size} Dokumen ditemukan",
+                            text = if (isStockCategory) "$totalRows Material terdata" else "$totalRows Dokumen ditemukan",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -529,7 +637,7 @@ fun MonitoringLogistikScreen(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = PlnDeepCyan)
                 }
-            } else if (errorMessage != null) {
+            } else if (errorMessage != null && inventoryList.isEmpty() && transactionsList.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     Text(errorMessage ?: "", color = Color.Red, fontSize = 12.sp)
                 }
@@ -539,11 +647,12 @@ fun MonitoringLogistikScreen(
                     EmptyMonitoringNotice("Tidak ada data material persediaan yang cocok.")
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(inventoryList) { inv ->
+                        items(inventoryList, key = { it.id }) { inv ->
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 shape = RoundedCornerShape(12.dp),
@@ -604,6 +713,25 @@ fun MonitoringLogistikScreen(
                                 }
                             }
                         }
+                        if (isLoadingMore) {
+                            item {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(color = PlnDeepCyan)
+                                }
+                            }
+                        }
+                        if (errorMessage != null) {
+                            item {
+                                Text(
+                                    errorMessage ?: "",
+                                    color = Color.Red,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
                     }
                 }
             } else {
@@ -612,11 +740,12 @@ fun MonitoringLogistikScreen(
                     EmptyMonitoringNotice("Tidak ada riwayat dokumen transaksi untuk periode ini.")
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(transactionsList) { tx ->
+                        items(transactionsList, key = { it.id }) { tx ->
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 shape = RoundedCornerShape(12.dp),
@@ -676,6 +805,25 @@ fun MonitoringLogistikScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+                        if (isLoadingMore) {
+                            item {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(color = PlnDeepCyan)
+                                }
+                            }
+                        }
+                        if (errorMessage != null) {
+                            item {
+                                Text(
+                                    errorMessage ?: "",
+                                    color = Color.Red,
+                                    modifier = Modifier.padding(12.dp)
+                                )
                             }
                         }
                     }

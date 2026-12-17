@@ -1,11 +1,13 @@
 package com.example.letsgoapp.presentation.screens.master
 
 import android.widget.Toast
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -13,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,8 +29,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.cache.ItemCatalogSnapshot
+import com.example.letsgoapp.core.cache.LocalCatalogCache
+import com.example.letsgoapp.core.cache.ScreenSnapshotCache
 import com.example.letsgoapp.data.remote.dto.*
 import com.example.letsgoapp.ui.theme.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
@@ -36,10 +47,13 @@ import java.util.Locale
 @Composable
 fun MasterDataScreen(
     userRole: String,
+    userWarehouseId: String? = null,
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
+    LocalCatalogCache.initialize(context.applicationContext)
     val coroutineScope = rememberCoroutineScope()
+    val itemListState = rememberLazyListState()
     val numberFormat = remember { NumberFormat.getNumberInstance(Locale("id", "ID")) }
 
     var selectedTab by remember { mutableStateOf(0) }
@@ -47,7 +61,14 @@ fun MasterDataScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(true) }
+    var isLoadingMore by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var itemPage by remember { mutableIntStateOf(0) }
+    var itemTotalPages by remember { mutableIntStateOf(1) }
+    var itemTotal by remember { mutableIntStateOf(0) }
+    var itemHasMore by remember { mutableStateOf(false) }
+    var loadJob by remember { mutableStateOf<Job?>(null) }
+    var loadGeneration by remember { mutableIntStateOf(0) }
 
     // Data List Real dari Database
     var itemsList by remember { mutableStateOf<List<MaterialItemDto>>(emptyList()) }
@@ -60,16 +81,101 @@ fun MasterDataScreen(
     var showAddVendorDialog by remember { mutableStateOf(false) }
 
     // Fungsi fetch data
-    fun loadData() {
-        isLoading = true
+    fun loadData(reset: Boolean = true) {
+        if (!reset && (selectedTab != 0 || isLoadingMore || !itemHasMore)) return
+        val tab = selectedTab
+        val query = searchQuery.trim()
+        val itemCacheKey = "catalog:${userWarehouseId.orEmpty()}:$query"
+        val targetPage = if (reset) 1 else itemPage + 1
+        if (reset) {
+            loadGeneration++
+            loadJob?.cancel()
+            if (tab == 0) {
+                val cached = ScreenSnapshotCache.itemCatalog(itemCacheKey)
+                if (cached != null) {
+                    itemsList = cached.items
+                }
+                itemPage = cached?.page ?: 0
+                itemTotalPages = cached?.totalPages ?: 1
+                itemTotal = cached?.total ?: 0
+                itemHasMore = cached?.hasMore ?: false
+                isLoading = itemsList.isEmpty()
+                isLoadingMore = itemsList.isNotEmpty()
+            } else {
+                isLoadingMore = false
+                isLoading = when (tab) {
+                    1 -> unitsList.isEmpty()
+                    else -> vendorsList.isEmpty()
+                }
+            }
+        } else {
+            loadGeneration++
+        }
+        val generation = loadGeneration
+        if (!reset) {
+            isLoadingMore = true
+        }
         errorMessage = null
-        coroutineScope.launch {
+        loadJob = coroutineScope.launch {
             try {
-                when (selectedTab) {
+                if (tab == 0 && reset && itemsList.isEmpty()) {
+                    val diskSnapshot = try {
+                        LocalCatalogCache.read(itemCacheKey)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        Log.w("MasterData", "Local material cache could not be read.", error)
+                        null
+                    }
+                    if (generation == loadGeneration && diskSnapshot != null) {
+                        itemsList = diskSnapshot.items
+                        itemPage = diskSnapshot.page
+                        itemTotalPages = diskSnapshot.totalPages
+                        itemTotal = diskSnapshot.total
+                        itemHasMore = diskSnapshot.hasMore
+                        isLoading = false
+                        isLoadingMore = true
+                        ScreenSnapshotCache.putItemCatalog(itemCacheKey, diskSnapshot)
+                    }
+                }
+                if (tab == 0) delay(250)
+                when (tab) {
                     0 -> {
-                        val res = ApiClient.apiService.searchItems(query = searchQuery, limit = 50)
-                        if (res.isSuccessful && res.body()?.success == true) {
-                            itemsList = res.body()?.items ?: emptyList()
+                        val response = ApiClient.apiService.searchItems(
+                            query = query,
+                            limit = 50,
+                            page = targetPage
+                        )
+                        val body = response.body()
+                        if (response.isSuccessful && body?.success == true) {
+                            itemsList = if (reset) body.items else
+                                (itemsList + body.items).distinctBy(MaterialItemDto::id)
+                            itemPage = body.page
+                            if (body.totalPages > 0) {
+                                itemTotalPages = body.totalPages.coerceAtLeast(body.page)
+                            }
+                            if (body.total > 0 || body.page == 1) {
+                                itemTotal = body.total
+                            }
+                            itemHasMore = body.hasMore
+                            val snapshot = ItemCatalogSnapshot(
+                                itemsList,
+                                itemPage,
+                                itemTotalPages,
+                                itemTotal,
+                                pageSize = 50,
+                                hasMore = itemHasMore
+                            )
+                            ScreenSnapshotCache.putItemCatalog(itemCacheKey, snapshot)
+                            if (targetPage == 1) {
+                                try {
+                                    LocalCatalogCache.write(itemCacheKey, snapshot)
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (error: Exception) {
+                                    Log.w("MasterData", "Local material cache could not be updated.", error)
+                                }
+                            }
                         } else {
                             errorMessage = "Gagal memuat katalog barang"
                         }
@@ -91,17 +197,40 @@ fun MasterDataScreen(
                         }
                     }
                 }
-            } catch (e: Exception) {
-                errorMessage = "Gagal memuat data: ${e.localizedMessage ?: "Cek koneksi internet"}"
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                errorMessage = "Gagal memuat data master: ${error.localizedMessage ?: "Cek koneksi internet"}"
             } finally {
-                isLoading = false
+                if (generation == loadGeneration) {
+                    isLoading = false
+                    isLoadingMore = false
+                }
             }
         }
     }
 
     LaunchedEffect(selectedTab) {
         searchQuery = ""
+        itemListState.scrollToItem(0)
         loadData()
+    }
+
+    LaunchedEffect(searchQuery) {
+        itemListState.scrollToItem(0)
+    }
+
+    LaunchedEffect(selectedTab, itemListState, itemsList.size, itemPage, itemTotalPages) {
+        if (selectedTab != 0) return@LaunchedEffect
+        snapshotFlow {
+            itemListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        }
+            .distinctUntilChanged()
+            .collect {
+                if (itemsList.isNotEmpty() && it >= itemsList.size - 3 && itemHasMore) {
+                    loadData(reset = false)
+                }
+            }
     }
 
     Scaffold(
@@ -232,7 +361,12 @@ fun MasterDataScreen(
             }
 
             // 3. DAFTAR LIST DATA
-            if (isLoading) {
+            val currentListIsEmpty = when (selectedTab) {
+                0 -> itemsList.isEmpty()
+                1 -> unitsList.isEmpty()
+                else -> vendorsList.isEmpty()
+            }
+            if (isLoading && currentListIsEmpty) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -241,7 +375,7 @@ fun MasterDataScreen(
                 ) {
                     CircularProgressIndicator(color = PlnDeepCyan)
                 }
-            } else if (errorMessage != null) {
+            } else if (errorMessage != null && currentListIsEmpty) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -258,21 +392,38 @@ fun MasterDataScreen(
                 when (selectedTab) {
                     // TAB 0: DATA BARANG
                     0 -> {
-                        val filteredItems = itemsList.filter {
-                            it.name.contains(searchQuery, ignoreCase = true) ||
-                                    it.itemCode.contains(searchQuery, ignoreCase = true)
-                        }
+                        val filteredItems = itemsList
 
                         if (filteredItems.isEmpty()) {
                             EmptyStateNotice("Barang tidak ditemukan dalam katalog.")
                         } else {
                             LazyColumn(
+                                state = itemListState,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                items(filteredItems) { item ->
+                                items(filteredItems, key = { it.id }) { item ->
                                     ItemMaterialCard(item = item, numberFormat = numberFormat)
+                                }
+                                if (isLoadingMore) {
+                                    item {
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator(color = PlnDeepCyan)
+                                        }
+                                    }
+                                }
+                                if (errorMessage != null) {
+                                    item {
+                                        Text(
+                                            errorMessage ?: "",
+                                            color = Color.Red,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -333,6 +484,8 @@ fun MasterDataScreen(
             onSuccess = {
                 showAddItemDialog = false
                 Toast.makeText(context, "Material baru berhasil disimpan!", Toast.LENGTH_SHORT).show()
+                ScreenSnapshotCache.clearItemCatalogs()
+                LocalCatalogCache.clear()
                 loadData()
             }
         )
@@ -405,7 +558,7 @@ private fun ItemMaterialCard(item: MaterialItemDto, numberFormat: NumberFormat) 
                     color = PlnVibrantCyan
                 )
                 Text(
-                    text = "Harga: Rp ${numberFormat.format(item.standardPrice.toLong())} / ${item.unitOfMeasure}",
+                    text = "Harga: Rp ${numberFormat.format((item.standardPrice ?: 0.0).toLong())} / ${item.unitOfMeasure}",
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -540,7 +693,7 @@ private fun EmptyStateNotice(message: String) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Default.SearchOff, contentDescription = null, tint = PlnTextMuted, modifier = Modifier.size(48.dp))
             Spacer(modifier = Modifier.height(8.dp))
-            Text(text = message, fontSize = 12.sp, color = PlnTextMuted)
+            Text(text = message, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -615,7 +768,7 @@ private fun AddMaterialDialog(onDismiss: () -> Unit, onSuccess: () -> Unit) {
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("Batal", color = PlnTextMuted)
+                        Text("Batal", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Button(
                         onClick = {
@@ -724,7 +877,7 @@ private fun AddUnitDialog(onDismiss: () -> Unit, onSuccess: () -> Unit) {
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("Batal", color = PlnTextMuted)
+                        Text("Batal", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Button(
                         onClick = {
@@ -830,7 +983,7 @@ private fun AddVendorDialog(onDismiss: () -> Unit, onSuccess: () -> Unit) {
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("Batal", color = PlnTextMuted)
+                        Text("Batal", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Button(
                         onClick = {

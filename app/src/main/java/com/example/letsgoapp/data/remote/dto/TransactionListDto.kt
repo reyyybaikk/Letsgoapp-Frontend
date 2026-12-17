@@ -170,7 +170,9 @@ data class WarehouseNameDto(
 data class InventoryStockResponse(
     @SerializedName("success") val success: Boolean,
     @SerializedName("total") val total: Int,
-    @SerializedName("inventories") val inventories: List<InventoryStockItemDto>
+    @SerializedName("inventories") val inventories: List<InventoryStockItemDto>,
+    @SerializedName("page") val page: Int = 1,
+    @SerializedName("limit") val limit: Int = 30
 )
 
 data class InventoryStockItemDto(

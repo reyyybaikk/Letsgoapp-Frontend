@@ -154,6 +154,7 @@ fun AppNavigation(
             composable("master_data") {
                 MasterDataScreen(
                     userRole = currentUserRole,
+                    userWarehouseId = currentUserWarehouseId,
                     onNavigateBack = { navController.popBackStack() }
                 )
             }
