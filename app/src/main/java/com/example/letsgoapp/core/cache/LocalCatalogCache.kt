@@ -119,9 +119,11 @@ object LocalCatalogCache {
                 row.itemCode,
                 row.name,
                 row.unitOfMeasure,
-                row.standardPrice,
-                row.lastEvalPrice,
-                row.barcode
+                standardPrice = row.standardPrice ?: 0.0,
+                lastEvalPrice = row.lastEvalPrice ?: 0.0,
+                barcode = row.barcode,
+                qrCodeUrl = null,
+                photoUrl = null
             )
         }
         return ItemCatalogSnapshot(
