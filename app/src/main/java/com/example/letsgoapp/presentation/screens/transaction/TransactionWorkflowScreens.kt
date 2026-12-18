@@ -518,6 +518,7 @@ fun TransactionDetailScreen(
     var isUploadingSignature by remember { mutableStateOf(false) }
     var isUpdatingWorkflow by remember { mutableStateOf(false) }
     var signaturePadStage by remember { mutableStateOf<String?>(null) }
+    var digitalSignatureStage by remember { mutableStateOf<String?>(null) }
     val uriHandler = LocalUriHandler.current
     val canUploadInspectionPhoto = userRole == "pemeriksa"
 
@@ -590,6 +591,36 @@ fun TransactionDetailScreen(
             }
         }
     }
+
+    fun confirmDigitalSignature(stage: String) {
+        scope.launch {
+            isUploadingSignature = true
+            errorMessage = null
+            try {
+                val response = ApiClient.apiService.confirmTransactionSignature(
+                    transactionId = transactionId,
+                    stage = stage,
+                    warehouseId = warehouseId
+                )
+                if (response.isSuccessful && response.body()?.success == true) {
+                    digitalSignatureStage = null
+                    refreshKey++
+                    onTransactionChanged()
+                } else {
+                    errorMessage = responseError(
+                        response.code(),
+                        response.errorBody()?.string(),
+                        "Konfirmasi tanda tangan digital belum dapat disimpan."
+                    )
+                }
+            } catch (error: Exception) {
+                errorMessage = error.localizedMessage ?: "Konfirmasi tanda tangan digital belum dapat disimpan."
+            } finally {
+                isUploadingSignature = false
+            }
+        }
+    }
+
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -809,7 +840,13 @@ fun TransactionDetailScreen(
                                 userRole = userRole,
                                 isUploading = isUploadingSignature,
                                 isUpdating = isUpdatingWorkflow,
-                                onSign = { stage -> signaturePadStage = stage },
+                                onSign = { stage ->
+                                    if (detail.docType == "TUG10_RETURN") {
+                                        digitalSignatureStage = stage
+                                    } else {
+                                        signaturePadStage = stage
+                                    }
+                                },
                                 onAdvance = { action -> performWorkflowAction(action) },
                                 onReturnForCorrection = { showCorrectionDialog = true },
                                 onOpenPdf = {
@@ -998,7 +1035,44 @@ fun TransactionDetailScreen(
         )
     }
 
-    signaturePadStage?.let { stage ->
+    digitalSignatureStage?.let { stage ->
+        val stageLabel = when (stage) {
+            "inspector" -> "Pemeriksa"
+            "recipient" -> "Penerima"
+            "verification" -> "Verifikasi"
+            "approval" -> "Manager"
+            else -> "dokumen"
+        }
+        AlertDialog(
+            onDismissRequest = { if (!isUploadingSignature) digitalSignatureStage = null },
+            title = { Text("Konfirmasi tanda tangan digital") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Anda akan menandatangani TUG 10 sebagai $stageLabel.")
+                    Text(
+                        "Identitas akun aktif dan waktu akan dicatat tanpa gambar tanda tangan. QR unik untuk memverifikasi tanda tangan ini akan disertakan pada PDF final.",
+                        fontSize = 12.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { confirmDigitalSignature(stage) },
+                    enabled = !isUploadingSignature && !isUpdatingWorkflow
+                ) {
+                    Text(if (isUploadingSignature) "Menyimpan..." else "Konfirmasi TTD")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { digitalSignatureStage = null },
+                    enabled = !isUploadingSignature && !isUpdatingWorkflow
+                ) { Text("Batal") }
+            }
+        )
+    }
+
+    signaturePadStage?.takeIf { transaction?.docType != "TUG10_RETURN" }?.let { stage ->
         TransactionSignaturePadDialog(
             stage = stage,
             isUploading = isUploadingSignature,

@@ -120,6 +120,13 @@ interface ApiService {
         @Part file: MultipartBody.Part
     ): Response<TransactionPhotoUploadResponse>
 
+    @POST("transactions/{id}/signatures/{stage}/confirm")
+    suspend fun confirmTransactionSignature(
+        @Path("id") transactionId: String,
+        @Path("stage") stage: String,
+        @Query("warehouse_id") warehouseId: String? = null
+    ): Response<TransactionSignatureConfirmationResponse>
+
     @GET("transactions/export-xlsx")
     @Streaming
     suspend fun exportTransactionsXlsx(

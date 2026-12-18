@@ -154,6 +154,12 @@ data class TransactionPhotoUploadResponse(
     @SerializedName("photo") val photo: TransactionPhotoDto?
 )
 
+data class TransactionSignatureConfirmationResponse(
+    @SerializedName("success") val success: Boolean,
+    @SerializedName("message") val message: String,
+    @SerializedName("stage") val stage: String? = null
+)
+
 data class TransactionPhotoDto(
     @SerializedName("signed_url") val signedUrl: String,
     @SerializedName("expires_in") val expiresIn: Int
