@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.network.ApiErrorMessage
 import com.example.letsgoapp.core.cache.ItemCatalogSnapshot
 import com.example.letsgoapp.core.cache.LocalCatalogCache
 import com.example.letsgoapp.core.cache.ScreenSnapshotCache
@@ -54,7 +55,7 @@ fun MasterDataScreen(
     LocalCatalogCache.initialize(context.applicationContext)
     val coroutineScope = rememberCoroutineScope()
     val itemListState = rememberLazyListState()
-    val numberFormat = remember { NumberFormat.getNumberInstance(Locale("id", "ID")) }
+    val numberFormat = remember { NumberFormat.getNumberInstance(Locale.forLanguageTag("id-ID")) }
 
     var selectedTab by remember { mutableStateOf(0) }
     val tabTitles = listOf("Data Barang", "Data Unit", "Data Mitra")
@@ -181,11 +182,17 @@ fun MasterDataScreen(
                         }
                     }
                     1 -> {
-                        val res = ApiClient.apiService.getUnits()
-                        if (res.isSuccessful && res.body()?.success == true) {
-                            unitsList = res.body()?.units ?: emptyList()
+                        val response = ApiClient.apiService.getUnits(refresh = true)
+                        val body = response.body()
+                        if (response.isSuccessful && body?.success == true) {
+                            unitsList = body.units
                         } else {
-                            errorMessage = "Gagal memuat data unit"
+                            errorMessage = body?.message?.takeIf(String::isNotBlank)
+                                ?: ApiErrorMessage.fromHttpResponse(
+                                    response.code(),
+                                    response.errorBody()?.string(),
+                                    "Gagal memuat data unit."
+                                )
                         }
                     }
                     2 -> {
@@ -200,7 +207,7 @@ fun MasterDataScreen(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                errorMessage = "Gagal memuat data master: ${error.localizedMessage ?: "Cek koneksi internet"}"
+                errorMessage = ApiErrorMessage.fromThrowable(error, "Gagal memuat data master.")
             } finally {
                 if (generation == loadGeneration) {
                     isLoading = false
@@ -376,17 +383,20 @@ fun MasterDataScreen(
                     CircularProgressIndicator(color = PlnDeepCyan)
                 }
             } else if (errorMessage != null && currentListIsEmpty) {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(24.dp),
-                    contentAlignment = Alignment.Center
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     Text(
                         text = errorMessage ?: "Terjadi kesalahan",
                         color = Color.Red,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
+                    TextButton(onClick = { loadData() }) { Text("Coba lagi") }
                 }
             } else {
                 when (selectedTab) {
@@ -437,15 +447,40 @@ fun MasterDataScreen(
                         }
 
                         if (filteredUnits.isEmpty()) {
-                            EmptyStateNotice("Unit operasional tidak ditemukan.")
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                if (unitsList.isNotEmpty()) {
+                                    errorMessage?.let { message ->
+                                        MasterDataErrorBanner(message = message, onRetry = { loadData() })
+                                    }
+                                }
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (unitsList.isEmpty()) {
+                                        UnitEmptyState(
+                                            message = if (searchQuery.isBlank()) {
+                                                "Belum ada unit operasional aktif."
+                                            } else {
+                                                "Belum ada unit yang cocok dengan pencarian."
+                                            },
+                                            onRetry = { loadData() }
+                                        )
+                                    } else {
+                                        EmptyStateNotice("Unit tidak ditemukan sesuai pencarian.")
+                                    }
+                                }
+                            }
                         } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                items(filteredUnits) { unit ->
-                                    UnitItemCard(unit = unit)
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                errorMessage?.let { message ->
+                                    MasterDataErrorBanner(message = message, onRetry = { loadData() })
+                                }
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    items(filteredUnits) { unit ->
+                                        UnitItemCard(unit = unit)
+                                    }
                                 }
                             }
                         }
@@ -698,6 +733,42 @@ private fun EmptyStateNotice(message: String) {
     }
 }
 
+@Composable
+private fun UnitEmptyState(message: String, onRetry: () -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Default.SearchOff, contentDescription = null, tint = PlnTextMuted, modifier = Modifier.size(48.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = message,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            TextButton(onClick = onRetry) { Text("Muat ulang") }
+        }
+    }
+}
+
+@Composable
+private fun MasterDataErrorBanner(message: String, onRetry: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = message,
+            modifier = Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.error,
+            fontSize = 12.sp
+        )
+        TextButton(onClick = onRetry) { Text("Coba lagi") }
+    }
+}
+
 // ── OVERVIEW DIALOG 1: TAMBAH BARANG ────────────────────────────────────────
 @Composable
 private fun AddMaterialDialog(onDismiss: () -> Unit, onSuccess: () -> Unit) {
@@ -793,7 +864,7 @@ private fun AddMaterialDialog(onDismiss: () -> Unit, onSuccess: () -> Unit) {
                                         errorText = res.body()?.message ?: "Gagal menyimpan material"
                                     }
                                 } catch (e: Exception) {
-                                    errorText = "Error: ${e.localizedMessage}"
+                                    errorText = ApiErrorMessage.fromThrowable(e, "Gagal menyimpan material.")
                                 } finally {
                                     isSubmitting = false
                                 }
@@ -901,7 +972,7 @@ private fun AddUnitDialog(onDismiss: () -> Unit, onSuccess: () -> Unit) {
                                         errorText = res.body()?.message ?: "Gagal menyimpan unit"
                                     }
                                 } catch (e: Exception) {
-                                    errorText = "Error: ${e.localizedMessage}"
+                                    errorText = ApiErrorMessage.fromThrowable(e, "Gagal menyimpan unit.")
                                 } finally {
                                     isSubmitting = false
                                 }
@@ -1007,7 +1078,7 @@ private fun AddVendorDialog(onDismiss: () -> Unit, onSuccess: () -> Unit) {
                                         errorText = res.body()?.message ?: "Gagal menyimpan vendor"
                                     }
                                 } catch (e: Exception) {
-                                    errorText = "Error: ${e.localizedMessage}"
+                                    errorText = ApiErrorMessage.fromThrowable(e, "Gagal menyimpan mitra.")
                                 } finally {
                                     isSubmitting = false
                                 }

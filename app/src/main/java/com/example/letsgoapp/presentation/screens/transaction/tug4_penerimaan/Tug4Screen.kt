@@ -10,6 +10,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallReceived
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,14 +25,23 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.network.ApiErrorMessage
 import com.example.letsgoapp.data.remote.dto.*
+import com.example.letsgoapp.presentation.screens.transaction.fetchMasterData
 import com.example.letsgoapp.ui.theme.*
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.*
+import com.example.letsgoapp.presentation.components.TransactionSuccessDialog
+import com.example.letsgoapp.presentation.screens.transaction.TugHeroCard
+import com.example.letsgoapp.presentation.screens.transaction.TugPageBackground
+import com.example.letsgoapp.presentation.screens.transaction.TugUiBlue
 
 data class SelectedItem(
     val id: String,
@@ -39,7 +50,8 @@ data class SelectedItem(
     val uom: String,
     var quantity: Double,
     val unitPrice: Double,
-    val remarks: String = "Kondisi Baik"
+    val remarks: String = "Kondisi Baik",
+    val quantityInput: String = quantity.toString()
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -47,24 +59,26 @@ data class SelectedItem(
 fun Tug4Screen(
     userWarehouseId: String?,
     onNavigateBack: () -> Unit,
-    onNavigateToScan: () -> Unit
+    onNavigateToScan: () -> Unit,
+    showTopBar: Boolean = true,
+    modifier: Modifier = Modifier
 ) {
     val isDarkMode = LocalIsDarkMode.current
     val textColor = if (isDarkMode) PlnDarkTextPrimary else PlnTextDark
     val mutedColor = if (isDarkMode) PlnDarkTextMuted else Color(0xFF64748B)
-    val cardColor = if (isDarkMode) PlnDarkSurface else Color.White
+    val cardColor = MaterialTheme.colorScheme.surface
     val borderColor = if (isDarkMode) PlnDarkBorder else PlnGrayBorder
     val textFieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = PlnVibrantCyan,
+        focusedBorderColor = TugUiBlue,
         unfocusedBorderColor = borderColor,
         focusedTextColor = textColor,
         unfocusedTextColor = textColor,
-        focusedLabelColor = PlnVibrantCyan,
+        focusedLabelColor = TugUiBlue,
         unfocusedLabelColor = mutedColor,
         focusedPlaceholderColor = mutedColor,
         unfocusedPlaceholderColor = mutedColor,
-        focusedContainerColor = if (isDarkMode) Color(0xFF151E2E) else Color.White,
-        unfocusedContainerColor = if (isDarkMode) Color(0xFF151E2E) else Color.White
+        focusedContainerColor = cardColor,
+        unfocusedContainerColor = cardColor
     )
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -73,6 +87,7 @@ fun Tug4Screen(
 
     var isLoading by remember { mutableStateOf(false) }
     var successMessage by remember { mutableStateOf<String?>(null) }
+    var showSuccessDialog by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     // --- State Data Real dari Database Supabase ---
@@ -91,61 +106,61 @@ fun Tug4Screen(
 
     // Fetch Master Data dari Supabase saat layar dibuka
     LaunchedEffect(Unit) {
-        coroutineScope.launch {
-            try {
-                // 1. Gudang Real
-                val whRes = ApiClient.apiService.getWarehouses()
-                if (whRes.isSuccessful && whRes.body()?.success == true) {
-                    val warehouses = whRes.body()?.warehouses ?: emptyList()
-                    realWarehouses = if (userWarehouseId.isNullOrBlank()) warehouses
-                    else warehouses.filter { it.id == userWarehouseId }
+        supervisorScope {
+            listOf(
+                async {
+                    fetchMasterData("warehouses") { ApiClient.apiService.getWarehouses() }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.warehouses?.let { warehouses ->
+                            realWarehouses = if (userWarehouseId.isNullOrBlank()) warehouses
+                            else warehouses.filter { it.id == userWarehouseId }
+                        }
+                },
+                async {
+                    fetchMasterData("KHS contracts") { ApiClient.apiService.getContracts(type = "KR") }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.contracts
+                        ?.let { realContractsKR = it }
+                },
+                async {
+                    fetchMasterData("SPK contracts") { ApiClient.apiService.getContracts(type = "SPK") }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.contracts
+                        ?.let { realContractsSPK = it }
+                },
+                async {
+                    fetchMasterData("inspectors") { ApiClient.apiService.getOfficers(position = "PEMERIKSA") }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.officers
+                        ?.let { realOfficers = it }
+                },
+                async {
+                    fetchMasterData("item categories") { ApiClient.apiService.getCategories() }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.categories
+                        ?.let { realCategories = it }
+                },
+                async {
+                    fetchMasterData("functions and works") { ApiClient.apiService.getFunctionsWorks() }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.let {
+                            realFunctions = it.functions ?: emptyList()
+                            realWorks = it.works ?: emptyList()
+                        }
+                },
+                async {
+                    fetchMasterData("initial item catalog") { ApiClient.apiService.searchItems(limit = 30) }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.items
+                        ?.let { realItemsKatalog = it }
                 }
-
-                // 2. Kontrak KHS (KR) Real
-                val krRes = ApiClient.apiService.getContracts(type = "KR")
-                if (krRes.isSuccessful && krRes.body()?.success == true) {
-                    realContractsKR = krRes.body()?.contracts ?: emptyList()
-                }
-
-                // 3. Kontrak SPK Real
-                val spkRes = ApiClient.apiService.getContracts(type = "SPK")
-                if (spkRes.isSuccessful && spkRes.body()?.success == true) {
-                    realContractsSPK = spkRes.body()?.contracts ?: emptyList()
-                }
-
-                // 4. Pejabat / Pemeriksa Gudang Real
-                val offRes = ApiClient.apiService.getOfficers(position = "PEMERIKSA")
-                if (offRes.isSuccessful && offRes.body()?.success == true) {
-                    realOfficers = offRes.body()?.officers ?: emptyList()
-                }
-
-                // 5. Kategori Barang Real
-                val catRes = ApiClient.apiService.getCategories()
-                if (catRes.isSuccessful && catRes.body()?.success == true) {
-                    realCategories = catRes.body()?.categories ?: emptyList()
-                }
-
-                // 6. Fungsi/Bidang & Pekerjaan Real
-                val fwRes = ApiClient.apiService.getFunctionsWorks()
-                if (fwRes.isSuccessful && fwRes.body()?.success == true) {
-                    realFunctions = fwRes.body()?.functions ?: emptyList()
-                    realWorks = fwRes.body()?.works ?: emptyList()
-                }
-
-                // 7. Load Katalog Barang Awal
-                val itemRes = ApiClient.apiService.searchItems(limit = 30)
-                if (itemRes.isSuccessful && itemRes.body()?.success == true) {
-                    realItemsKatalog = itemRes.body()?.items ?: emptyList()
-                }
-            } catch (e: Exception) {
-                // Ignore silent
-            }
+            ).awaitAll()
         }
     }
 
     // --- 1. Pilihan Jenis Pengadaan (Default: null / belum dipilih) ---
     val pengadaanOptions = listOf("Pembelian Langsung", "Pengadaan KHS", "Pengadaan SPK")
+    val projectCategoryOptions = listOf(
+        "KIT AMC" to "KIT_AMC",
+        "Distribusi" to "DISTRIBUSI",
+        "Project GI" to "GI",
+        "Project GP" to "GP"
+    )
     var selectedPengadaan by remember { mutableStateOf<String?>(null) }
+    var selectedProjectCategory by remember { mutableStateOf<String?>(null) }
 
     // --- 2. Tanggal Terima (Default: Kosong "") ---
     var tglTerima by remember { mutableStateOf("") }
@@ -174,7 +189,11 @@ fun Tug4Screen(
     // --- 4. No Dokumen Referensi (Live Search untuk KHS & SPK) ---
     var noDokumenRef by remember { mutableStateOf("") }
     var selectedContractId by remember { mutableStateOf<String?>(null) }
+    var selectedVendorId by remember { mutableStateOf<String?>(null) }
+    var vendorNameText by remember { mutableStateOf<String?>(null) }
     var expandedKontrak by remember { mutableStateOf(false) }
+    val itemsList = remember { mutableStateListOf<SelectedItem>() }
+    var replacingItemIndex by remember { mutableStateOf<Int?>(null) }
 
     // Filter daftar kontrak secara realtime saat user mengetik
     val filteredContractsKR = remember(noDokumenRef, realContractsKR) {
@@ -187,20 +206,11 @@ fun Tug4Screen(
         else realContractsSPK.filter { it.contractNumber.contains(noDokumenRef, ignoreCase = true) }
     }
 
-    // --- 5. Tanggal Kontrak (Default: Kosong "") ---
-    var tglKontrak by remember { mutableStateOf("") }
-    val datePickerKontrak = remember {
-        DatePickerDialog(
-            context,
-            { _, year, month, dayOfMonth ->
-                val cal = Calendar.getInstance().apply { set(year, month, dayOfMonth) }
-                tglKontrak = sdf.format(cal.time)
-            },
-            calendar.get(Calendar.YEAR),
-            calendar.get(Calendar.MONTH),
-            calendar.get(Calendar.DAY_OF_MONTH)
-        )
-    }
+    val tglKontrak = when (selectedPengadaan) {
+        "Pengadaan KHS" -> realContractsKR.firstOrNull { it.id == selectedContractId }?.contractDate
+        "Pengadaan SPK" -> realContractsSPK.firstOrNull { it.id == selectedContractId }?.contractDate
+        else -> null
+    }.orEmpty()
 
     // --- 6. Fungsi / Bidang (Default: null) ---
     val fallbackFunctions = listOf("DISTRIBUSI", "PEMBANGKITAN", "TRANSMISI DAN GARDU INDUK", "PELAYANAN PELANGGAN", "BEYOND KWH")
@@ -221,10 +231,45 @@ fun Tug4Screen(
     var selectedPekerjaan by remember { mutableStateOf<String?>(null) }
     var expandedPekerjaan by remember { mutableStateOf(false) }
 
+    fun selectContract(contract: ContractItemDto) {
+        noDokumenRef = contract.contractNumber
+        selectedContractId = contract.id
+        selectedVendorId = contract.vendorId
+        vendorNameText = contract.vendor?.name
+        selectedFungsi = contract.division?.takeIf { it.isNotBlank() && it != "-" }
+        selectedPekerjaan = contract.forRequirement
+            ?.takeIf { it.isNotBlank() && it != "-" }
+            ?: contract.jobDescription?.takeIf { it.isNotBlank() && it != "-" }
+        expandedKontrak = false
+    }
+
+    fun updateContractNumber(query: String): Boolean {
+        noDokumenRef = query
+        val contracts = when (selectedPengadaan) {
+            "Pengadaan KHS" -> realContractsKR
+            "Pengadaan SPK" -> realContractsSPK
+            else -> emptyList()
+        }
+        val exactMatch = contracts.firstOrNull {
+            it.contractNumber.equals(query.trim(), ignoreCase = true)
+        }
+        if (exactMatch != null) {
+            selectContract(exactMatch)
+            return true
+        }
+        selectedContractId = null
+        selectedVendorId = null
+        vendorNameText = null
+        selectedFungsi = null
+        selectedPekerjaan = null
+        itemsList.clear()
+        replacingItemIndex = null
+        return false
+    }
+
     // --- 8. Pemeriksa Gudang (Default: null) ---
     var selectedPemeriksa by remember { mutableStateOf<OfficerItemDto?>(null) }
     var expandedPemeriksa by remember { mutableStateOf(false) }
-    var namaPenerima by remember { mutableStateOf("") }
 
     // --- CARD LANJUTAN: INPUT ITEM MATERIAL ---
     var selectedKategori by remember { mutableStateOf<CategoryItemDto?>(null) }
@@ -259,29 +304,74 @@ fun Tug4Screen(
 
     var inputQuantity by remember { mutableStateOf("") }
     var inputKeterangan by remember { mutableStateOf("") }
+    var isLoadingContractItems by remember { mutableStateOf(false) }
+    var contractItemsMessage by remember { mutableStateOf<String?>(null) }
 
-    // List Barang Terlampir
-    val itemsList = remember { mutableStateListOf<SelectedItem>() }
+    LaunchedEffect(selectedContractId) {
+        itemsList.clear()
+        replacingItemIndex = null
+        contractItemsMessage = null
+        val contractId = selectedContractId ?: return@LaunchedEffect
+
+        isLoadingContractItems = true
+        try {
+            val response = ApiClient.apiService.getContractItems(contractId)
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                itemsList.addAll(body.items.map { contractItem ->
+                    SelectedItem(
+                        id = contractItem.itemId.orEmpty(),
+                        itemCode = contractItem.itemCode,
+                        name = contractItem.name,
+                        uom = contractItem.unitOfMeasure,
+                        quantity = contractItem.quantity,
+                        unitPrice = contractItem.unitPrice,
+                        remarks = "Kondisi Baik"
+                    )
+                })
+                if (body.items.isEmpty()) {
+                    contractItemsMessage = "Daftar material untuk kontrak ini belum tersedia. Tambahkan material dari katalog."
+                }
+            } else {
+                contractItemsMessage = body?.message ?: "Material kontrak belum dapat dimuat."
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            contractItemsMessage = ApiErrorMessage.fromThrowable(e, "Material kontrak belum dapat dimuat.")
+        } finally {
+            isLoadingContractItems = false
+        }
+    }
 
     val totalRupiah = itemsList.sumOf { it.quantity * it.unitPrice }
-    val rupiahFormatter = NumberFormat.getCurrencyInstance(Locale("id", "ID"))
+    val rupiahFormatter = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("id-ID"))
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Penerimaan Barang (TUG 4)", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = PlnDeepCyan,
-                    titleContentColor = Color.White,
-                    navigationIconContentColor = Color.White
-                )
-            )
+        modifier = modifier.fillMaxSize(),
+        contentWindowInsets = if (showTopBar) {
+            ScaffoldDefaults.contentWindowInsets
+        } else {
+            WindowInsets(0, 0, 0, 0)
         },
+        topBar = {
+            if (showTopBar) {
+                TopAppBar(
+                    title = { Text("Buat transaksi", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = TugUiBlue,
+                        titleContentColor = Color.White,
+                        navigationIconContentColor = Color.White
+                    )
+                )
+            }
+        },
+        containerColor = TugPageBackground(),
         bottomBar = {
             Surface(
                 color = cardColor,
@@ -306,7 +396,7 @@ fun Tug4Screen(
                             text = rupiahFormatter.format(totalRupiah),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            color = PlnDeepCyan
+                            color = TugUiBlue
                         )
                     }
 
@@ -316,16 +406,16 @@ fun Tug4Screen(
                                 Toast.makeText(context, "Harap pilih Jenis Pengadaan!", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
+                            if (selectedProjectCategory == null) {
+                                Toast.makeText(context, "Harap pilih Jenis Proyek!", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
                             if (tglTerima.isBlank()) {
                                 Toast.makeText(context, "Harap tentukan Tanggal Terima!", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
                             if (selectedGudang == null) {
-                                Toast.makeText(context, "Harap pilih Gudang Penerima!", Toast.LENGTH_SHORT).show()
-                                return@Button
-                            }
-                            if (namaPenerima.isBlank()) {
-                                Toast.makeText(context, "Harap isi nama Penerima!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Harap pilih Gudang Tujuan!", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
                             if (selectedPemeriksa == null) {
@@ -348,6 +438,14 @@ fun Tug4Screen(
                                 Toast.makeText(context, "Tambahkan minimal 1 barang material!", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
+                            if (itemsList.any { it.id.isBlank() }) {
+                                Toast.makeText(context, "Ganti material yang belum cocok dengan katalog sebelum menyimpan.", Toast.LENGTH_LONG).show()
+                                return@Button
+                            }
+                            if (itemsList.any { it.quantity <= 0.0 }) {
+                                Toast.makeText(context, "Jumlah setiap material harus lebih dari 0.", Toast.LENGTH_LONG).show()
+                                return@Button
+                            }
 
                             isLoading = true
                             errorMessage = null
@@ -358,10 +456,12 @@ fun Tug4Screen(
                                         transactionDate = tglTerima,
                                         targetWarehouseId = selectedGudang?.id,
                                         contractId = selectedContractId,
+                                        vendorId = selectedVendorId,
+                                        requestReference = noDokumenRef.trim(),
                                         workName = selectedPekerjaan,
                                         functionName = selectedFungsi,
+                                        projectCategory = selectedProjectCategory,
                                         inspectorName = selectedPemeriksa?.officerName,
-                                        recipientName = namaPenerima.trim(),
                                         items = itemsList.map {
                                             TransactionItemRequest(
                                                 itemId = it.id,
@@ -374,13 +474,13 @@ fun Tug4Screen(
                                     )
                                     val res = ApiClient.apiService.createTransaction(req)
                                     if (res.isSuccessful && res.body()?.success == true) {
-                                        successMessage = "Draft TUG 3/4 tersimpan. Dokumen menunggu tanda tangan dan approval sebelum terbit."
-                                        Toast.makeText(context, "Draft TUG 3/4 tersimpan", Toast.LENGTH_LONG).show()
+                                        successMessage = "Draft penerimaan berhasil tersimpan. Stok akan dicatat setelah foto barang dan surat jalan diunggah."
+                                        showSuccessDialog = true
                                     } else {
                                         errorMessage = res.body()?.message ?: "Gagal submit transaksi"
                                     }
                                 } catch (e: Exception) {
-                                    errorMessage = "Koneksi backend: ${e.localizedMessage}"
+                                    errorMessage = ApiErrorMessage.fromThrowable(e, "Gagal mengirim transaksi penerimaan.")
                                 } finally {
                                     isLoading = false
                                 }
@@ -390,7 +490,7 @@ fun Tug4Screen(
                             .fillMaxWidth()
                             .height(48.dp),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PlnDeepCyan),
+                        colors = ButtonDefaults.buttonColors(containerColor = TugUiBlue),
                         enabled = !isLoading && itemsList.isNotEmpty()
                     ) {
                         if (isLoading) {
@@ -407,7 +507,7 @@ fun Tug4Screen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .background(if (isDarkMode) PlnDarkBackground else PlnGraySurface)
+                .background(TugPageBackground())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -449,10 +549,17 @@ fun Tug4Screen(
             // CARD 1: INFORMASI HEADER PENGADAAN & GUDANG
             // ==========================================
             item {
+                TugHeroCard(
+                    title = "Penerimaan Barang",
+                    subtitle = "TUG 3/4 • Catat material yang diterima",
+                    icon = Icons.AutoMirrored.Filled.CallReceived
+                )
+            }
+            item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = cardColor),
-                    shape = RoundedCornerShape(14.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -464,7 +571,7 @@ fun Tug4Screen(
                             "1. Informasi Header TUG 4",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = PlnDeepCyan
+                            color = TugUiBlue
                         )
 
                         // 1. Pilihan Jenis Pengadaan (Default: Kosong / Belum dipilih)
@@ -480,10 +587,29 @@ fun Tug4Screen(
                                         selectedPengadaan = opt
                                         noDokumenRef = ""
                                         selectedContractId = null
-                                        tglKontrak = ""
+                                        selectedVendorId = null
+                                        vendorNameText = null
+                                        selectedFungsi = null
+                                        selectedPekerjaan = null
+                                        itemsList.clear()
+                                        replacingItemIndex = null
+                                        contractItemsMessage = null
                                         expandedKontrak = false
                                     },
                                     label = { Text(opt, fontSize = 10.sp) }
+                                )
+                            }
+                        }
+                        Text("Jenis Proyek:", fontSize = 11.sp, color = mutedColor)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            projectCategoryOptions.forEach { (label, category) ->
+                                FilterChip(
+                                    selected = selectedProjectCategory == category,
+                                    onClick = { selectedProjectCategory = category },
+                                    label = { Text(label, fontSize = 10.sp) }
                                 )
                             }
                         }
@@ -518,7 +644,7 @@ fun Tug4Screen(
                                 onValueChange = {},
                                 readOnly = true,
                                 label = { Text("Diterima di Gudang", fontSize = 11.sp) },
-                                placeholder = { Text("Pilih Gudang Penerima...", fontSize = 11.sp) },
+                                placeholder = { Text("Pilih Gudang Tujuan...", fontSize = 11.sp) },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedGudang) },
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
@@ -564,9 +690,7 @@ fun Tug4Screen(
     colors = textFieldColors,
                                         value = noDokumenRef,
                                         onValueChange = { query ->
-                                            noDokumenRef = query
-                                            selectedContractId = null
-                                            expandedKontrak = true
+                                            expandedKontrak = !updateContractNumber(query)
                                         },
                                         label = { Text("No. Kontrak KHS (Cari / Ketik Nomor)", fontSize = 11.sp) },
                                         placeholder = { Text("Ketik nomor kontrak KHS / KR...", fontSize = 11.sp) },
@@ -575,7 +699,13 @@ fun Tug4Screen(
                                                 IconButton(onClick = {
                                                     noDokumenRef = ""
                                                     selectedContractId = null
-                                                    tglKontrak = ""
+                                                    selectedVendorId = null
+                                                    vendorNameText = null
+                                                    selectedFungsi = null
+                                                    selectedPekerjaan = null
+                                                    itemsList.clear()
+                                                    replacingItemIndex = null
+                                                    contractItemsMessage = null
                                                     expandedKontrak = false
                                                 }) {
                                                     Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
@@ -601,10 +731,7 @@ fun Tug4Screen(
                                                     }
                                                 },
                                                 onClick = {
-                                                    noDokumenRef = k.contractNumber
-                                                    selectedContractId = k.id
-                                                    k.contractDate?.let { tglKontrak = it }
-                                                    expandedKontrak = false
+                                                    selectContract(k)
                                                 }
                                             )
                                         }
@@ -620,9 +747,7 @@ fun Tug4Screen(
     colors = textFieldColors,
                                         value = noDokumenRef,
                                         onValueChange = { query ->
-                                            noDokumenRef = query
-                                            selectedContractId = null
-                                            expandedKontrak = true
+                                            expandedKontrak = !updateContractNumber(query)
                                         },
                                         label = { Text("No. SPK (Cari / Ketik Nomor)", fontSize = 11.sp) },
                                         placeholder = { Text("Ketik nomor SPK...", fontSize = 11.sp) },
@@ -631,7 +756,13 @@ fun Tug4Screen(
                                                 IconButton(onClick = {
                                                     noDokumenRef = ""
                                                     selectedContractId = null
-                                                    tglKontrak = ""
+                                                    selectedVendorId = null
+                                                    vendorNameText = null
+                                                    selectedFungsi = null
+                                                    selectedPekerjaan = null
+                                                    itemsList.clear()
+                                                    replacingItemIndex = null
+                                                    contractItemsMessage = null
                                                     expandedKontrak = false
                                                 }) {
                                                     Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
@@ -657,10 +788,7 @@ fun Tug4Screen(
                                                     }
                                                 },
                                                 onClick = {
-                                                    noDokumenRef = s.contractNumber
-                                                    selectedContractId = s.id
-                                                    s.contractDate?.let { tglKontrak = it }
-                                                    expandedKontrak = false
+                                                    selectContract(s)
                                                 }
                                             )
                                         }
@@ -682,23 +810,44 @@ fun Tug4Screen(
                             }
                         }
 
-                        // 5. Tanggal Kontrak (Kalender Interaktif, Default Kosong)
+                        if (selectedContractId != null) {
+                            when {
+                                isLoadingContractItems -> Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = PlnVibrantCyan
+                                    )
+                                    Text("Memuat material kontrak...", fontSize = 11.sp, color = mutedColor)
+                                }
+                                contractItemsMessage != null -> Text(
+                                    text = contractItemsMessage.orEmpty(),
+                                    color = StatusRedText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                itemsList.isNotEmpty() -> Text(
+                                    text = "${itemsList.size} material kontrak dimuat; sesuaikan jumlah sesuai yang diterima.",
+                                    color = StatusGreenText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+
+                        // 5. Tanggal Kontrak berasal dari master kontrak.
                         OutlinedTextField(
     colors = textFieldColors,
                             value = tglKontrak,
                             onValueChange = {},
                             readOnly = true,
                             label = { Text("Tanggal Kontrak", fontSize = 11.sp) },
-                            placeholder = { Text("Pilih Tanggal Kontrak...", fontSize = 11.sp) },
+                            placeholder = { Text("Pilih kontrak untuk melihat tanggal", fontSize = 11.sp) },
                             shape = RoundedCornerShape(10.dp),
-                            trailingIcon = {
-                                IconButton(onClick = { datePickerKontrak.show() }) {
-                                    Icon(Icons.Default.CalendarMonth, contentDescription = "Pilih Kalender", tint = PlnVibrantCyan)
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { datePickerKontrak.show() }
+                            modifier = Modifier.fillMaxWidth()
                         )
 
                         // 6. Fungsi / Bidang (Dropdown Real Database, Default Kosong)
@@ -767,15 +916,6 @@ fun Tug4Screen(
                             }
                         }
 
-                        OutlinedTextField(
-                            value = namaPenerima,
-                            onValueChange = { namaPenerima = it },
-                            label = { Text("Nama Penerima", fontSize = 11.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
                         // 8. Pemeriksa Gudang (warehouse_officers position_type PEMERIKSA)
                         ExposedDropdownMenuBox(
                             expanded = expandedPemeriksa,
@@ -823,8 +963,8 @@ fun Tug4Screen(
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = cardColor),
-                    shape = RoundedCornerShape(14.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -836,7 +976,7 @@ fun Tug4Screen(
                             "2. Input Item Material Masuk",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = PlnDeepCyan
+                            color = TugUiBlue
                         )
 
                         // 1. Dropdown Jenis/Kategori Real Database (Default: Semua Kategori)
@@ -969,7 +1109,7 @@ fun Tug4Screen(
                                             expandedBarangDropdown = false
                                         }
                                     )
-                                    Divider(thickness = 0.5.dp, color = PlnGrayBorder.copy(alpha = 0.5f))
+                                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                                 }
                             }
                         }
@@ -987,7 +1127,7 @@ fun Tug4Screen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Material Terpilih:", fontSize = 10.sp, color = PlnDeepCyan, fontWeight = FontWeight.Bold)
+                                        Text("Material Terpilih:", fontSize = 10.sp, color = TugUiBlue, fontWeight = FontWeight.Bold)
                                         Text("${item.itemCode} - ${item.name}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                         Text("Satuan: ${item.unitOfMeasure} | Harga: Rp %,.0f".format(item.standardPrice ?: 0.0), fontSize = 10.sp, color = mutedColor)
                                     }
@@ -1020,6 +1160,19 @@ fun Tug4Screen(
                         )
 
                         // Button: (+ Tambah Barang)
+                        if (replacingItemIndex != null) {
+                            TextButton(
+                                onClick = {
+                                    replacingItemIndex = null
+                                    selectedBarangItem = null
+                                    itemSearchQuery = ""
+                                    inputQuantity = ""
+                                }
+                            ) {
+                                Text("Batal ganti material", fontSize = 11.sp)
+                            }
+                        }
+
                         Button(
                             onClick = {
                                 val item = selectedBarangItem
@@ -1027,38 +1180,57 @@ fun Tug4Screen(
                                     Toast.makeText(context, "Pilih barang dari hasil pencarian terlebih dahulu!", Toast.LENGTH_SHORT).show()
                                     return@Button
                                 }
-                                val qty = inputQuantity.toDoubleOrNull()
+                                val previous = replacingItemIndex?.let(itemsList::getOrNull)
+                                val qty = inputQuantity.replace(',', '.').toDoubleOrNull()
+                                    ?: previous?.quantity
                                 if (qty == null || qty <= 0.0) {
                                     Toast.makeText(context, "Jumlah barang harus lebih dari 0!", Toast.LENGTH_SHORT).show()
                                     return@Button
                                 }
 
-                                itemsList.add(
-                                    SelectedItem(
-                                        id = item.id,
-                                        itemCode = item.itemCode,
-                                        name = item.name,
-                                        uom = item.unitOfMeasure,
-                                        quantity = qty,
-                                        unitPrice = item.standardPrice ?: 0.0,
-                                        remarks = inputKeterangan.ifBlank { "Kondisi Baik" }
-                                    )
+                                val updatedItem = SelectedItem(
+                                    id = item.id,
+                                    itemCode = item.itemCode,
+                                    name = item.name,
+                                    uom = item.unitOfMeasure,
+                                    quantity = qty,
+                                    unitPrice = item.standardPrice ?: 0.0,
+                                    remarks = previous?.remarks ?: inputKeterangan.ifBlank { "Kondisi Baik" }
                                 )
+                                val replacingIndex = replacingItemIndex
+                                if (replacingIndex != null && previous != null) {
+                                    itemsList[replacingIndex] = updatedItem
+                                    replacingItemIndex = null
+                                } else {
+                                    itemsList.add(updatedItem)
+                                }
 
                                 // Reset form input material setelah ditambahkan
                                 selectedBarangItem = null
                                 itemSearchQuery = ""
                                 inputQuantity = ""
                                 inputKeterangan = ""
-                                Toast.makeText(context, "Barang ditambahkan ke daftar!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    if (previous != null) "Material berhasil diganti!" else "Barang ditambahkan ke daftar!",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PlnIceBlue, contentColor = PlnDeepCyan)
+                            colors = ButtonDefaults.buttonColors(containerColor = PlnIceBlue, contentColor = TugUiBlue)
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(
+                                if (replacingItemIndex != null) Icons.Default.Edit else Icons.Default.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("+ Tambah Barang", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(
+                                if (replacingItemIndex != null) "Ganti Material" else "+ Tambah Barang",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
                         }
                     }
                 }
@@ -1081,7 +1253,7 @@ fun Tug4Screen(
                     Card(
                         colors = CardDefaults.cardColors(containerColor = cardColor),
                         shape = RoundedCornerShape(12.dp),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                     ) {
                         Column(
                             modifier = Modifier
@@ -1098,26 +1270,94 @@ fun Tug4Screen(
                                     Text(item.itemCode, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = PlnVibrantCyan)
                                     Text(item.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                                 }
-                                IconButton(
-                                    onClick = { itemsList.removeAt(index) },
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = StatusRedText, modifier = Modifier.size(16.dp))
+                                Row {
+                                    IconButton(
+                                        onClick = {
+                                            replacingItemIndex = index
+                                            selectedKategori = null
+                                            selectedBarangItem = null
+                                            itemSearchQuery = item.itemCode
+                                            inputQuantity = item.quantityInput
+                                            inputKeterangan = item.remarks
+                                            triggerSmoothSearch(item.itemCode, null)
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Ganti material", tint = TugUiBlue, modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            itemsList.removeAt(index)
+                                            val replacingIndex = replacingItemIndex
+                                            if (replacingIndex == index) replacingItemIndex = null
+                                            else if (replacingIndex != null && replacingIndex > index) {
+                                                replacingItemIndex = replacingIndex - 1
+                                            }
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = StatusRedText, modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Qty: ${item.quantity.toInt()} ${item.uom}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PlnDeepCyan)
+                                OutlinedTextField(
+                                    colors = textFieldColors,
+                                    value = item.quantityInput,
+                                    onValueChange = { value ->
+                                        val quantity = value.replace(',', '.').toDoubleOrNull()
+                                        itemsList[index] = item.copy(
+                                            quantity = quantity?.takeIf { it > 0.0 } ?: 0.0,
+                                            quantityInput = value
+                                        )
+                                    },
+                                    label = { Text("Jumlah (${item.uom.ifBlank { "satuan" }})", fontSize = 10.sp) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    isError = item.quantity <= 0.0,
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
                                 Text("Ket: ${item.remarks}", fontSize = 10.sp, color = mutedColor)
+                            }
+                            if (item.id.isBlank()) {
+                                Text(
+                                    "Kode material ini belum cocok dengan katalog. Pilih material aktual lewat tombol edit sebelum menyimpan.",
+                                    fontSize = 10.sp,
+                                    color = StatusRedText
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showSuccessDialog) {
+        TransactionSuccessDialog(
+            title = "Penerimaan Berhasil Disimpan!",
+            message = "Draft dokumen TUG 3/4 Penerimaan Material telah berhasil tersimpan dan siap diproses verifikasi mutu.",
+            onDismiss = {
+                showSuccessDialog = false
+                onNavigateBack()
+            },
+            onPrimaryAction = {
+                showSuccessDialog = false
+                onNavigateBack()
+            },
+            primaryButtonText = "Kembali ke Beranda",
+            secondaryButtonText = "Buat Penerimaan Baru",
+            onSecondaryAction = {
+                showSuccessDialog = false
+                itemsList.clear()
+                successMessage = null
+            }
+        )
     }
 }

@@ -1,11 +1,8 @@
 package com.example.letsgoapp.presentation.screens.monitoring
 
 import android.app.DatePickerDialog
-import android.content.ContentValues
 import android.content.Context
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +13,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,21 +28,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.network.ApiErrorMessage
 import com.example.letsgoapp.core.cache.InventoryListSnapshot
 import com.example.letsgoapp.core.cache.ScreenSnapshotCache
 import com.example.letsgoapp.core.cache.TransactionListSnapshot
+import com.example.letsgoapp.core.storage.DownloadFileWriter
 import com.example.letsgoapp.data.remote.dto.*
 import com.example.letsgoapp.ui.theme.*
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
-import java.io.InputStream
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.*
@@ -56,6 +53,7 @@ fun MonitoringLogistikScreen(
     userRole: String = "",
     userWarehouseId: String? = null,
     userWarehouseName: String = "Unit Layanan Banjarmasin",
+    globalWarehouseVisibility: Boolean = false,
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -63,34 +61,46 @@ fun MonitoringLogistikScreen(
     val listState = rememberLazyListState()
     val calendar = Calendar.getInstance()
     val sdf = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
-    val numberFormat = remember { NumberFormat.getNumberInstance(Locale("id", "ID")) }
+    val numberFormat = remember { NumberFormat.getNumberInstance(Locale.forLanguageTag("id-ID")) }
 
-    // Role Rules: Admin & Manager can select/view all units, staff is locked to their assigned unit
-    val canSelectAllUnits = userRole.equals("admin", ignoreCase = true) ||
-            userRole.equals("manager", ignoreCase = true) ||
-            userRole.contains("super", ignoreCase = true)
+    // Role Rules: Hanya Admin Global (tanpa unit tetap) yang dapat melihat/memilih seluruh unit.
+    // Manager Unit dan staf lainnya terkunci ke unit tugas mereka masing-masing.
+    val canSelectAllUnits = globalWarehouseVisibility ||
+        ((userRole.equals("admin", ignoreCase = true) ||
+            userRole.contains("super", ignoreCase = true)) && userWarehouseId.isNullOrBlank())
 
-    var selectedWarehouseId by remember(userWarehouseId, userRole) {
+    var selectedWarehouseId by remember(userWarehouseId, userRole, globalWarehouseVisibility) {
         mutableStateOf<String?>(if (canSelectAllUnits) null else userWarehouseId)
     }
-    var selectedWarehouseName by remember(userWarehouseName, userRole) {
+    var selectedWarehouseName by remember(userWarehouseName, userRole, globalWarehouseVisibility) {
         mutableStateOf(if (canSelectAllUnits) "Semua Unit" else userWarehouseName)
     }
     var warehousesList by remember { mutableStateOf<List<WarehouseItemDto>>(emptyList()) }
     var isWarehouseDropdownExpanded by remember { mutableStateOf(false) }
 
     // Fetch warehouse list if admin or manager
-    LaunchedEffect(Unit) {
+    LaunchedEffect(canSelectAllUnits) {
         if (canSelectAllUnits) {
             try {
                 val res = ApiClient.apiService.getWarehouses()
                 if (res.isSuccessful && res.body()?.success == true) {
                     warehousesList = res.body()?.warehouses ?: emptyList()
+                } else {
+                    Log.w(
+                        "MonitoringLogistik",
+                        ApiErrorMessage.fromHttpResponse(
+                            res.code(),
+                            res.errorBody()?.string(),
+                            "Daftar gudang belum dapat dimuat."
+                        )
+                    )
                 }
-            } catch (_: Exception) {}
+            } catch (error: Exception) {
+                ApiErrorMessage.fromThrowable(error, "Daftar gudang belum dapat dimuat.")
+                    .also { Log.e("MonitoringLogistik", it, error) }
+            }
         }
     }
-
     // Judul & Tipe Dokumen Mapping
     val (titleHeader, docType) = when (categoryKey.uppercase()) {
         "PERMINTAAN" -> Pair("Monitoring Permintaan (TUG 5)", "TUG5_PERMINTAAN")
@@ -220,7 +230,11 @@ fun MonitoringLogistikScreen(
                             InventoryListSnapshot(inventoryList, currentPage, totalPages, totalRows, pageSize = 50)
                         )
                     } else {
-                        errorMessage = "Gagal memuat persediaan logistik"
+                        errorMessage = ApiErrorMessage.fromHttpResponse(
+                            res.code(),
+                            res.errorBody()?.string(),
+                            "Gagal memuat persediaan logistik."
+                        )
                     }
                 } else {
                     val res = ApiClient.apiService.getTransactions(
@@ -246,13 +260,17 @@ fun MonitoringLogistikScreen(
                             TransactionListSnapshot(transactionsList, currentPage, totalPages, totalRows, pageSize = 50)
                         )
                     } else {
-                        errorMessage = "Gagal memuat data transaksi"
+                        errorMessage = ApiErrorMessage.fromHttpResponse(
+                            res.code(),
+                            res.errorBody()?.string(),
+                            "Gagal memuat data transaksi."
+                        )
                     }
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                errorMessage = "Gagal koneksi: ${error.localizedMessage ?: "Cek server backend"}"
+                errorMessage = ApiErrorMessage.fromThrowable(error, "Gagal memuat data monitoring.")
             } finally {
                 if (generation == dataLoadGeneration) {
                     isLoading = false
@@ -292,8 +310,7 @@ fun MonitoringLogistikScreen(
                 val res = if (isStockCategory) {
                     ApiClient.apiService.exportStockXlsx(
                         warehouseId = selectedWarehouseId,
-                        query = searchQuery.ifBlank { null },
-                        categoryName = if (categoryKey.equals("ALKER", ignoreCase = true)) "Alat Kerja" else null
+                        query = searchQuery.ifBlank { null }
                     )
                 } else {
                     ApiClient.apiService.exportTransactionsXlsx(
@@ -308,19 +325,27 @@ fun MonitoringLogistikScreen(
                 if (res.isSuccessful && res.body() != null) {
                     val unitLabel = if (selectedWarehouseId != null) selectedWarehouseName.replace(" ", "_") else "SEMUA_UNIT"
                     val filename = "${categoryKey.uppercase()}_${unitLabel}_${System.currentTimeMillis()}.xlsx"
-                    val saved = withContext(Dispatchers.IO) {
-                        saveFileToDownloads(context, res.body()!!.byteStream(), filename)
+                    withContext(Dispatchers.IO) {
+                        DownloadFileWriter.saveXlsxToDownloads(context, res.body()!!.byteStream(), filename)
                     }
-                    if (saved) {
-                        Toast.makeText(context, "Export Berhasil! Disimpan di Download:\n$filename", Toast.LENGTH_LONG).show()
-                    } else {
-                        Toast.makeText(context, "Gagal menyimpan berkas Excel", Toast.LENGTH_SHORT).show()
-                    }
+                    Toast.makeText(context, "Export Berhasil! Disimpan di Download:\n$filename", Toast.LENGTH_LONG).show()
                 } else {
-                    Toast.makeText(context, "Gagal mengunduh file Excel dari server", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        ApiErrorMessage.fromHttpResponse(
+                            res.code(),
+                            res.errorBody()?.string(),
+                            "Gagal mengunduh file Excel dari server."
+                        ),
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             } catch (e: Exception) {
-                Toast.makeText(context, "Terjadi kesalahan: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    ApiErrorMessage.fromThrowable(e, "Gagal mengunduh atau menyimpan berkas Excel."),
+                    Toast.LENGTH_LONG
+                ).show()
             } finally {
                 isExporting = false
             }
@@ -459,14 +484,14 @@ fun MonitoringLogistikScreen(
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                text = wh.name,
+                                                text = wh.name.ifBlank { "-" },
                                                 fontWeight = if (selectedWarehouseId == wh.id) FontWeight.Bold else FontWeight.Normal,
                                                 color = if (selectedWarehouseId == wh.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                             )
                                         },
                                         onClick = {
                                             selectedWarehouseId = wh.id
-                                            selectedWarehouseName = wh.name
+                                            selectedWarehouseName = wh.name.ifBlank { "Semua Unit" }
                                             isWarehouseDropdownExpanded = false
                                         }
                                     )
@@ -593,7 +618,7 @@ fun MonitoringLogistikScreen(
                         },
                         trailingIcon = {
                             IconButton(onClick = { fetchData() }) {
-                                Icon(Icons.Default.ArrowForward, contentDescription = "Cari", tint = PlnVibrantCyan)
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Cari", tint = PlnVibrantCyan)
                             }
                         },
                         singleLine = true,
@@ -677,7 +702,7 @@ fun MonitoringLogistikScreen(
 
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = inv.items?.name ?: "Material",
+                                            text = inv.items?.name.orEmpty().ifBlank { "Material" },
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSurface,
@@ -685,13 +710,13 @@ fun MonitoringLogistikScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = inv.items?.itemCode ?: "-",
+                                            text = inv.items?.itemCode.orEmpty().ifBlank { "-" },
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = PlnVibrantCyan
                                         )
                                         Text(
-                                            text = "Gudang: ${inv.warehouses?.name ?: "UPKAL 2"}",
+                                            text = "Gudang: ${inv.warehouses?.name.orEmpty().ifBlank { "UPKAL 2" }}",
                                             fontSize = 10.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -762,7 +787,7 @@ fun MonitoringLogistikScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = tx.docNumber ?: "Draft belum terbit",
+                                            text = tx.docNumber.orEmpty().ifBlank { "Draft belum terbit" },
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.primary
@@ -774,7 +799,7 @@ fun MonitoringLogistikScreen(
                                                 .padding(horizontal = 8.dp, vertical = 2.dp)
                                         ) {
                                             Text(
-                                                text = if (tx.status == "NEEDS_CORRECTION") "PERLU KOREKSI" else tx.status,
+                                                text = if (tx.status == "NEEDS_CORRECTION") "PERLU KOREKSI" else (tx.status.orEmpty().ifBlank { "UNKNOWN" }),
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (tx.status == "APPROVED" || tx.status == "COMPLETED") StatusGreenText else StatusAmberText
@@ -783,7 +808,7 @@ fun MonitoringLogistikScreen(
                                     }
 
                                     Text(
-                                        text = tx.workName ?: (tx.vendors?.name ?: "Transaksi Dokumen"),
+                                        text = tx.workName.takeIf { !it.isNullOrBlank() } ?: tx.vendors?.name.takeIf { !it.isNullOrBlank() } ?: "Transaksi Dokumen",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
@@ -794,12 +819,12 @@ fun MonitoringLogistikScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = "Gudang: ${tx.targetWarehouse?.name ?: (tx.sourceWarehouse?.name ?: "UPKAL 2")}",
+                                            text = "Gudang: ${tx.targetWarehouse?.name.takeIf { !it.isNullOrBlank() } ?: (tx.sourceWarehouse?.name.takeIf { !it.isNullOrBlank() } ?: "UPKAL 2")}",
                                             fontSize = 10.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
-                                            text = tx.transactionDate ?: "-",
+                                            text = tx.transactionDate.orEmpty().ifBlank { "-" },
                                             fontSize = 10.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -846,32 +871,5 @@ private fun EmptyMonitoringNotice(text: String) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(text = text, fontSize = 12.sp, color = PlnTextMuted)
         }
-    }
-}
-
-private fun saveFileToDownloads(context: Context, inputStream: InputStream, filename: String): Boolean {
-    return try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val contentValues = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
-                put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-            }
-            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues) ?: return false
-            context.contentResolver.openOutputStream(uri)?.use { outputStream ->
-                inputStream.copyTo(outputStream)
-            }
-            true
-        } else {
-            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val file = File(downloadsDir, filename)
-            FileOutputStream(file).use { outputStream ->
-                inputStream.copyTo(outputStream)
-            }
-            true
-        }
-    } catch (e: Exception) {
-        e.printStackTrace()
-        false
     }
 }

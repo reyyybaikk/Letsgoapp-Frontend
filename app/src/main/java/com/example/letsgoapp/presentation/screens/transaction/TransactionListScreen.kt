@@ -6,17 +6,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.network.ApiErrorMessage
 import com.example.letsgoapp.core.cache.ScreenSnapshotCache
 import com.example.letsgoapp.core.cache.TransactionListSnapshot
 import com.example.letsgoapp.data.remote.dto.TransactionItemDto
@@ -30,8 +32,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun TransactionListScreen(
     userWarehouseId: String? = null,
-    onNavigateToTug4: () -> Unit,
-    onNavigateToTug5: () -> Unit
+    globalWarehouseVisibility: Boolean = false,
+    onNavigateToTug4: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -44,7 +46,7 @@ fun TransactionListScreen(
     var totalPages by remember { mutableIntStateOf(1) }
     var totalTransactions by remember { mutableIntStateOf(0) }
     val tabs = listOf("Semua", "Penerimaan", "Permintaan")
-    val cacheKey = "transactions:${userWarehouseId.orEmpty()}:$selectedTab"
+    val cacheKey = "transactions:${if (globalWarehouseVisibility) "all" else userWarehouseId.orEmpty()}:$selectedTab"
 
     suspend fun loadData(reset: Boolean) {
         val targetPage = if (reset) 1 else currentPage + 1
@@ -63,7 +65,7 @@ fun TransactionListScreen(
             }
             val response = ApiClient.apiService.getTransactions(
                 docType = docType,
-                warehouseId = userWarehouseId,
+                warehouseId = if (globalWarehouseVisibility) null else userWarehouseId,
                 limit = 30,
                 page = targetPage,
                 includeItems = false
@@ -89,14 +91,14 @@ fun TransactionListScreen(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            errorMessage = "Koneksi gagal: ${error.localizedMessage}"
+            errorMessage = ApiErrorMessage.fromThrowable(error, "Gagal memuat data transaksi.")
         } finally {
             isLoading = false
             isLoadingMore = false
         }
     }
 
-    LaunchedEffect(selectedTab, userWarehouseId) {
+    LaunchedEffect(selectedTab, userWarehouseId, globalWarehouseVisibility) {
         listState.scrollToItem(0)
         val cached = ScreenSnapshotCache.transaction(cacheKey)
         transactions = cached?.items.orEmpty()
@@ -126,25 +128,33 @@ fun TransactionListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Daftar Transaksi TUG", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+                title = { Text("Riwayat transaksi", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = PlnDeepCyan,
+                    containerColor = TugUiBlue,
                     titleContentColor = Color.White
                 )
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = TugPageBackground()
     ) { paddingValues ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(TugPageBackground())
                 .padding(paddingValues)
         ) {
+            TugHeroCard(
+                title = "Transaksi TUG",
+                subtitle = "Pantau riwayat penerimaan dan permintaan",
+                icon = Icons.Default.SwapHoriz,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                compact = true
+            )
             // Tab Filter Bar
             TabRow(
                 selectedTabIndex = selectedTab,
                 containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.primary
+                contentColor = TugUiBlue
             ) {
                 tabs.forEachIndexed { index, title ->
                     Tab(
@@ -164,7 +174,7 @@ fun TransactionListScreen(
             // Body List
             if (isLoading && transactions.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = PlnVibrantCyan)
+                    CircularProgressIndicator(color = TugUiBlue)
                 }
             } else if (errorMessage != null && transactions.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -173,7 +183,7 @@ fun TransactionListScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         Button(
                             onClick = { coroutineScope.launch { loadData(reset = true) } },
-                            colors = ButtonDefaults.buttonColors(containerColor = PlnDeepCyan)
+                            colors = ButtonDefaults.buttonColors(containerColor = TugUiBlue)
                         ) {
                             Text("Coba Lagi", fontSize = 12.sp)
                         }
@@ -183,7 +193,7 @@ fun TransactionListScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     item {
@@ -214,56 +224,27 @@ fun TransactionListScreen(
                             )
                         }
                     } else {
-                        items(transactions) { tx ->
+                        items(transactions, key = { it.id }) { tx ->
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                shape = RoundedCornerShape(12.dp),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                shape = RoundedCornerShape(20.dp),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(tx.docNumber ?: "Draft belum terbit", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(if (tx.status == "APPROVED" || tx.status == "COMPLETED") StatusGreenBg else StatusAmberBg)
-                                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = if (tx.status == "NEEDS_CORRECTION") "PERLU KOREKSI" else tx.status,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (tx.status == "APPROVED" || tx.status == "COMPLETED") StatusGreenText else StatusAmberText
-                                            )
-                                        }
-                                    }
-
+                                    Text(tx.docNumber ?: "Draft belum terbit", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TugUiBlue)
+                                    StatusLabel(tx.status)
                                     Text(
                                         text = tx.workName ?: (tx.vendors?.name ?: "Transaksi TUG"),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "Gudang: ${tx.targetWarehouse?.name ?: (tx.sourceWarehouse?.name ?: "-")}",
-                                            fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(text = tx.transactionDate ?: "-", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
+                                    Text("Tanggal: ${tx.transactionDate ?: "-"}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Gudang: ${tx.targetWarehouse?.name ?: tx.sourceWarehouse?.name ?: "-"}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -273,7 +254,7 @@ fun TransactionListScreen(
                                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    CircularProgressIndicator(color = PlnVibrantCyan)
+                                    CircularProgressIndicator(color = TugUiBlue)
                                 }
                             }
                         }

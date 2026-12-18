@@ -18,15 +18,21 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "FIREBASE_APP_ID", "\"${providers.gradleProperty("letsgoFirebaseAppId").getOrElse("")}\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"${providers.gradleProperty("letsgoFirebaseApiKey").getOrElse("")}\"")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${providers.gradleProperty("letsgoFirebaseProjectId").getOrElse("")}\"")
+        buildConfigField("String", "FIREBASE_SENDER_ID", "\"${providers.gradleProperty("letsgoFirebaseSenderId").getOrElse("")}\"")
     }
 
     buildTypes {
         debug {
-            buildConfigField("String", "API_BASE_URL", "\"http://192.168.22.247:5000/api/\"")
+            val apiBaseUrl = providers.gradleProperty("letsgoApiBaseUrl")
+                .getOrElse("http://192.168.22.248:5000/api/")
+            buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
         }
         release {
-            val apiBaseUrl = providers.gradleProperty("letsgoApiBaseUrl")
-                .getOrElse("https://localhost/api/")
+            val apiBaseUrl = providers.gradleProperty("letsgoReleaseApiBaseUrl")
+                .getOrElse("https://letsgoapp-backend-pearl.vercel.app/api/")
             buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
             optimization {
                 enable = false
@@ -73,6 +79,8 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.play.services.mlkit.barcode)
+    implementation(libs.play.services.location)
+    implementation(libs.firebase.messaging)
 
     // QR Code Generator (ZXing)
     implementation("com.google.zxing:core:3.5.3")

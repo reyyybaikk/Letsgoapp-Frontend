@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.network.ApiErrorMessage
 import com.example.letsgoapp.data.remote.dto.*
 import com.example.letsgoapp.ui.theme.*
 import com.google.zxing.BarcodeFormat
@@ -78,7 +79,7 @@ fun QrPrintScreen(
     val isDarkMode = LocalIsDarkMode.current
     val textColor = if (isDarkMode) PlnDarkTextPrimary else PlnTextDark
     val mutedColor = if (isDarkMode) PlnDarkTextMuted else Color(0xFF64748B)
-    val cardColor = if (isDarkMode) PlnDarkSurface else Color.White
+    val cardColor = MaterialTheme.colorScheme.surface
     val borderColor = if (isDarkMode) PlnDarkBorder else PlnGrayBorder
     val textFieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = PlnVibrantCyan,
@@ -89,8 +90,8 @@ fun QrPrintScreen(
         unfocusedLabelColor = mutedColor,
         focusedPlaceholderColor = mutedColor,
         unfocusedPlaceholderColor = mutedColor,
-        focusedContainerColor = if (isDarkMode) Color(0xFF151E2E) else Color.White,
-        unfocusedContainerColor = if (isDarkMode) Color(0xFF151E2E) else Color.White
+        focusedContainerColor = cardColor,
+        unfocusedContainerColor = cardColor
     )
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -177,7 +178,11 @@ fun QrPrintScreen(
                     itemsList = itemRes.body()?.items ?: emptyList()
                 }
             } catch (e: Exception) {
-                Toast.makeText(context, "Koneksi data: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    ApiErrorMessage.fromThrowable(e, "Data barang belum dapat dimuat."),
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -251,27 +256,27 @@ fun QrPrintScreen(
         }
 
         // Format Payload Standar QR Koli PLN UPKAL 2
-        val payload = "PLN-KOLI|${itm.itemCode}|QTY:$qty|${itm.unitOfMeasure}|CTR:$contractNumber|WH:${wh.code}|DATE:$receiveDate"
+        val payload = "PLN-KOLI|${itm.itemCode.orEmpty()}|QTY:$qty|${itm.unitOfMeasure.orEmpty()}|CTR:$contractNumber|WH:${wh.code.orEmpty()}|DATE:$receiveDate"
 
         val queueItem = QrPrintQueueItem(
-            warehouseId = wh.id,
-            warehouseName = wh.name,
+            warehouseId = wh.id.orEmpty(),
+            warehouseName = wh.name.orEmpty(),
             receiveDate = receiveDate,
             functionName = selectedFunction,
-            vendorId = ven.id,
-            vendorName = ven.name,
+            vendorId = ven.id.orEmpty(),
+            vendorName = ven.name.orEmpty(),
             contractNumber = contractNumber,
             contractDate = contractDate,
-            itemId = itm.id,
-            itemCode = itm.itemCode,
-            itemName = itm.name,
-            uom = itm.unitOfMeasure,
+            itemId = itm.id.orEmpty(),
+            itemCode = itm.itemCode.orEmpty(),
+            itemName = itm.name.orEmpty(),
+            uom = itm.unitOfMeasure.orEmpty(),
             totalQty = qty,
             qrPayload = payload
         )
 
         printQueue.add(queueItem)
-        Toast.makeText(context, "Material '${itm.name}' masuk ke antrean cetak!", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Material '${itm.name.orEmpty()}' masuk ke antrean cetak!", Toast.LENGTH_SHORT).show()
         clearForm(includeHeader = false) // Bersihkan field item, header tetap bisa dipakai kembali
     }
 
@@ -333,7 +338,7 @@ fun QrPrintScreen(
                 }
             }
         },
-        containerColor = PlnGraySurface
+        containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
         LazyColumn(
             modifier = Modifier
@@ -374,7 +379,7 @@ fun QrPrintScreen(
                                     .menuAnchor(),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = PlnVibrantCyan,
-                                    unfocusedBorderColor = PlnGrayBorder
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
                                 )
                             )
                             ExposedDropdownMenu(
@@ -384,7 +389,7 @@ fun QrPrintScreen(
                             ) {
                                 warehouses.forEach { wh ->
                                     DropdownMenuItem(
-                                        text = { Text(wh.name, fontSize = 13.sp) },
+                                        text = { Text(wh.name.orEmpty(), fontSize = 13.sp) },
                                         onClick = {
                                             selectedWarehouse = wh
                                             isWarehouseExpanded = false
@@ -411,7 +416,7 @@ fun QrPrintScreen(
                             modifier = Modifier.fillMaxWidth(),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = PlnVibrantCyan,
-                                unfocusedBorderColor = PlnGrayBorder
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
                             )
                         )
 
@@ -433,7 +438,7 @@ fun QrPrintScreen(
                                     .menuAnchor(),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = PlnVibrantCyan,
-                                    unfocusedBorderColor = PlnGrayBorder
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
                                 )
                             )
                             ExposedDropdownMenu(
@@ -471,7 +476,7 @@ fun QrPrintScreen(
                                     .menuAnchor(),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = PlnVibrantCyan,
-                                    unfocusedBorderColor = PlnGrayBorder
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
                                 )
                             )
                             ExposedDropdownMenu(
@@ -481,7 +486,7 @@ fun QrPrintScreen(
                             ) {
                                 vendors.forEach { ven ->
                                     DropdownMenuItem(
-                                        text = { Text(ven.name, fontSize = 13.sp) },
+                                        text = { Text(ven.name.orEmpty(), fontSize = 13.sp) },
                                         onClick = {
                                             selectedVendor = ven
                                             isVendorExpanded = false
@@ -503,7 +508,7 @@ fun QrPrintScreen(
                             modifier = Modifier.fillMaxWidth(),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = PlnVibrantCyan,
-                                unfocusedBorderColor = PlnGrayBorder
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
                             )
                         )
 
@@ -523,7 +528,7 @@ fun QrPrintScreen(
                             modifier = Modifier.fillMaxWidth(),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = PlnVibrantCyan,
-                                unfocusedBorderColor = PlnGrayBorder
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
                             )
                         )
                     }
@@ -566,7 +571,7 @@ fun QrPrintScreen(
                                     .menuAnchor(),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = PlnVibrantCyan,
-                                    unfocusedBorderColor = PlnGrayBorder
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
                                 )
                             )
 
@@ -577,7 +582,7 @@ fun QrPrintScreen(
                             ) {
                                 if (filteredItems.isEmpty()) {
                                     DropdownMenuItem(
-                                        text = { Text("Material tidak ditemukan", fontSize = 12.sp, color = PlnTextMuted) },
+                                        text = { Text("Material tidak ditemukan", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                                         onClick = {}
                                     )
                                 } else {
@@ -585,13 +590,13 @@ fun QrPrintScreen(
                                         DropdownMenuItem(
                                             text = {
                                                 Column {
-                                                    Text(itm.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                                                    Text("${itm.itemCode} • Satuan: ${itm.unitOfMeasure}", fontSize = 10.sp, color = PlnTextMuted)
+                                                    Text(itm.name.orEmpty(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                                                    Text("${itm.itemCode.orEmpty()} • Satuan: ${itm.unitOfMeasure.orEmpty()}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 }
                                             },
                                             onClick = {
                                                 selectedItem = itm
-                                                itemSearchQuery = itm.name
+                                                itemSearchQuery = itm.name.orEmpty()
                                                 isItemExpanded = false
                                             }
                                         )
@@ -639,7 +644,7 @@ fun QrPrintScreen(
                             modifier = Modifier.fillMaxWidth(),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = PlnVibrantCyan,
-                                unfocusedBorderColor = PlnGrayBorder
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
                             )
                         )
 
@@ -696,10 +701,10 @@ fun QrPrintScreen(
                                 .padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = PlnTextMuted, modifier = Modifier.size(36.dp))
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text("Belum ada item dalam antrean cetak.", fontSize = 12.sp, color = PlnTextMuted)
-                            Text("Isi form di atas lalu tekan '+ Masukkan Antrean Cetak'", fontSize = 11.sp, color = PlnTextMuted)
+                            Text("Belum ada item dalam antrean cetak.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Isi form di atas lalu tekan '+ Masukkan Antrean Cetak'", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -733,8 +738,8 @@ fun QrPrintScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(item.itemName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                                 Text("${item.itemCode} • Qty: ${item.totalQty} ${item.uom}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = PlnDeepCyan)
-                                Text("Gudang: ${item.warehouseName} | Mitra: ${item.vendorName}", fontSize = 10.sp, color = PlnTextMuted)
-                                Text("Kontrak: ${item.contractNumber}", fontSize = 10.sp, color = PlnTextMuted)
+                                Text("Gudang: ${item.warehouseName} | Mitra: ${item.vendorName}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Kontrak: ${item.contractNumber}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
 
                             // Tombol Hapus
@@ -763,7 +768,7 @@ fun QrPrintScreen(
                     .fillMaxSize()
                     .padding(16.dp),
                 shape = RoundedCornerShape(16.dp),
-                color = Color.White
+                color = MaterialTheme.colorScheme.surface
             ) {
                 Column(
                     modifier = Modifier
@@ -777,7 +782,7 @@ fun QrPrintScreen(
                     ) {
                         Column {
                             Text("Pratinjau Label QR Koli", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = PlnDeepCyan)
-                            Text("Siap dicetak: ${printQueue.size} Label", fontSize = 11.sp, color = PlnTextMuted)
+                            Text("Siap dicetak: ${printQueue.size} Label", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = { showPreviewDialog = false }) {
                             Icon(Icons.Default.Close, contentDescription = "Tutup")
@@ -798,11 +803,10 @@ fun QrPrintScreen(
                             }
 
                             Card(
-                                colors = CardDefaults.cardColors(containerColor = Color(0xFFFAFAFA)),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .border(1.dp, PlnGrayBorder, RoundedCornerShape(12.dp))
                             ) {
                                 Row(
                                     modifier = Modifier

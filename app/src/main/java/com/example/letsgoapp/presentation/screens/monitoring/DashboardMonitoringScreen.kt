@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.network.ApiErrorMessage
 import com.example.letsgoapp.data.remote.dto.*
 import com.example.letsgoapp.ui.theme.*
 import kotlinx.coroutines.launch
@@ -43,35 +44,57 @@ fun DashboardMonitoringScreen(
     userRole: String,
     userWarehouseId: String?,
     userWarehouse: String,
+    globalWarehouseVisibility: Boolean = false,
     onNavigateBack: () -> Unit
 ) {
     val isDarkMode = LocalIsDarkMode.current
     val textColor = if (isDarkMode) PlnDarkTextPrimary else PlnTextDark
     val mutedColor = if (isDarkMode) PlnDarkTextMuted else PlnTextMuted
-    val cardColor = if (isDarkMode) PlnDarkSurface else Color.White
+    val cardColor = MaterialTheme.colorScheme.surface
     val borderColor = if (isDarkMode) PlnDarkBorder else PlnGrayBorder
     val coroutineScope = rememberCoroutineScope()
-    val numberFormat = remember { NumberFormat.getNumberInstance(Locale("id", "ID")) }
+    val numberFormat = remember { NumberFormat.getNumberInstance(Locale.forLanguageTag("id-ID")) }
+
+    // Role rules: Hanya Admin / Global yang dapat mengubah unit. Manager Unit terkunci ke unitnya.
+    val canChangeUnit = globalWarehouseVisibility ||
+        userRole.equals("admin", ignoreCase = true) || userWarehouseId.isNullOrBlank()
 
     // State
-    var selectedWarehouseId by remember { mutableStateOf(userWarehouseId) }
-    var selectedWarehouseName by remember { mutableStateOf(userWarehouse) }
+    var selectedWarehouseId by remember(userWarehouseId, globalWarehouseVisibility) {
+        mutableStateOf(if (globalWarehouseVisibility) null else userWarehouseId)
+    }
+    var selectedWarehouseName by remember(userWarehouse, globalWarehouseVisibility) {
+        mutableStateOf(if (globalWarehouseVisibility) "Semua Unit" else userWarehouse)
+    }
     var warehousesList by remember { mutableStateOf<List<WarehouseItemDto>>(emptyList()) }
     var isDropdownExpanded by remember { mutableStateOf(false) }
 
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var warehouseErrorMessage by remember { mutableStateOf<String?>(null) }
     var analyticsData by remember { mutableStateOf<MonitoringAnalyticsResponse?>(null) }
 
-    // Fetch warehouse list jika admin/manager
-    LaunchedEffect(Unit) {
-        if (userRole == "admin" || userRole == "manager") {
+    // Fetch warehouse list jika admin/global
+    LaunchedEffect(canChangeUnit) {
+        if (canChangeUnit) {
+            warehouseErrorMessage = null
             try {
                 val res = ApiClient.apiService.getWarehouses()
                 if (res.isSuccessful && res.body()?.success == true) {
                     warehousesList = res.body()?.warehouses ?: emptyList()
+                } else {
+                    warehouseErrorMessage = ApiErrorMessage.fromHttpResponse(
+                        res.code(),
+                        res.errorBody()?.string(),
+                        "Daftar gudang belum dapat dimuat."
+                    )
                 }
-            } catch (_: Exception) {}
+            } catch (error: Exception) {
+                warehouseErrorMessage = ApiErrorMessage.fromThrowable(
+                    error,
+                    "Daftar gudang belum dapat dimuat."
+                )
+            }
         }
     }
 
@@ -85,10 +108,14 @@ fun DashboardMonitoringScreen(
                 if (res.isSuccessful && res.body()?.success == true) {
                     analyticsData = res.body()
                 } else {
-                    errorMessage = res.body()?.message ?: "Gagal memuat analitik data"
+                    errorMessage = ApiErrorMessage.fromHttpResponse(
+                        res.code(),
+                        res.errorBody()?.string(),
+                        "Gagal memuat analitik data"
+                    )
                 }
             } catch (e: Exception) {
-                errorMessage = "Gagal koneksi: ${e.localizedMessage ?: "Cek server backend"}"
+                errorMessage = ApiErrorMessage.fromThrowable(e, "Gagal memuat analitik data.")
             } finally {
                 isLoading = false
             }
@@ -130,7 +157,7 @@ fun DashboardMonitoringScreen(
                 }
             )
         },
-        containerColor = if (isDarkMode) PlnDarkBackground else Color(0xFFF8FAFC)
+        containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
         if (isLoading && analyticsData == null) {
             Box(
@@ -146,7 +173,7 @@ fun DashboardMonitoringScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues)
-                    .background(if (isDarkMode) PlnDarkBackground else Color(0xFFF8FAFC))
+                    .background(MaterialTheme.colorScheme.background)
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(vertical = 16.dp)
@@ -154,7 +181,7 @@ fun DashboardMonitoringScreen(
                 // 1. UNIT / GUDANG FILTER SELECTION
                 item {
                     WarehouseFilterCard(
-                        userRole = userRole,
+                        canChangeUnit = canChangeUnit,
                         selectedWarehouseName = selectedWarehouseName,
                         warehousesList = warehousesList,
                         isExpanded = isDropdownExpanded,
@@ -165,7 +192,7 @@ fun DashboardMonitoringScreen(
                                 selectedWarehouseName = "Konsolidasi Semua Unit UPKAL 2"
                             } else {
                                 selectedWarehouseId = wh.id
-                                selectedWarehouseName = wh.name
+                                selectedWarehouseName = wh.name.ifBlank { "Konsolidasi Semua Unit UPKAL 2" }
                             }
                             isDropdownExpanded = false
                         }
@@ -173,7 +200,7 @@ fun DashboardMonitoringScreen(
                 }
 
                 // 2. ERROR BANNER (JIKA ADA)
-                if (errorMessage != null) {
+                if (errorMessage != null || warehouseErrorMessage != null) {
                     item {
                         Card(
                             colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE)),
@@ -187,7 +214,7 @@ fun DashboardMonitoringScreen(
                                 Icon(Icons.Default.Warning, contentDescription = null, tint = Color.Red)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = errorMessage ?: "",
+                                    text = errorMessage ?: warehouseErrorMessage.orEmpty(),
                                     color = Color.Red,
                                     fontSize = 12.sp
                                 )
@@ -247,7 +274,7 @@ fun DashboardMonitoringScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WarehouseFilterCard(
-    userRole: String,
+    canChangeUnit: Boolean,
     selectedWarehouseName: String,
     warehousesList: List<WarehouseItemDto>,
     isExpanded: Boolean,
@@ -282,7 +309,7 @@ private fun WarehouseFilterCard(
                     )
                 }
 
-                if (userRole == "admin" || userRole == "manager") {
+                if (canChangeUnit) {
                     Box {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -319,7 +346,7 @@ private fun WarehouseFilterCard(
                             HorizontalDivider()
                             warehousesList.forEach { wh ->
                                 DropdownMenuItem(
-                                    text = { Text(wh.name) },
+                                    text = { Text(wh.name.ifBlank { "-" }) },
                                     onClick = { onSelectWarehouse(wh) }
                                 )
                             }
@@ -328,12 +355,12 @@ private fun WarehouseFilterCard(
                 } else {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = Color(0xFFF1F5F9)
+                        color = MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Text(
                             text = "Unit Terkunci",
                             fontSize = 10.sp,
-                            color = PlnTextMuted,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             fontWeight = FontWeight.Medium
                         )
@@ -343,7 +370,7 @@ private fun WarehouseFilterCard(
 
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = selectedWarehouseName,
+                text = selectedWarehouseName.ifBlank { "Konsolidasi Semua Unit UPKAL 2" },
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = PlnDeepCyan
@@ -373,7 +400,7 @@ private fun KpiSummarySection(
             subtitle = "Item Terdaftar",
             icon = Icons.Default.Inventory2,
             iconColor = PlnDeepCyan,
-            bgColor = Color.White
+            bgColor = MaterialTheme.colorScheme.surface
         )
 
         // Card 2: Stok Kritis
@@ -401,7 +428,7 @@ private fun KpiSummarySection(
                 subtitle = "Total Estimasi",
                 icon = Icons.Default.MonetizationOn,
                 iconColor = Color(0xFF0288D1),
-                bgColor = Color.White
+                bgColor = MaterialTheme.colorScheme.surface
             )
         }
     }
@@ -434,7 +461,7 @@ private fun KpiCard(
             Text(
                 text = title,
                 fontSize = 11.sp,
-                color = PlnTextMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.Medium
             )
             Text(
@@ -448,7 +475,7 @@ private fun KpiCard(
             Text(
                 text = subtitle,
                 fontSize = 10.sp,
-                color = PlnTextMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -482,7 +509,7 @@ private fun MonthlyUsageChartCard(
                     Text(
                         text = "Total kuantitas barang keluar (TUG 8 & 9) tahun 2026",
                         fontSize = 11.sp,
-                        color = PlnTextMuted
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
@@ -502,7 +529,7 @@ private fun MonthlyUsageChartCard(
                 Text(
                     text = "Belum ada transaksi pemakaian tercatat untuk gudang ini pada 2026.",
                     fontSize = 12.sp,
-                    color = PlnTextMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 12.dp)
                 )
             } else {
@@ -557,7 +584,7 @@ private fun MonthlyUsageChartCard(
                             Text(
                                 text = item.label,
                                 fontSize = 9.sp,
-                                color = PlnTextMuted,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontWeight = FontWeight.Medium,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.weight(1f)
@@ -575,7 +602,7 @@ private fun MonthlyUsageChartCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFFF8FAFC))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -583,7 +610,7 @@ private fun MonthlyUsageChartCard(
                 Text(
                     text = "Total Akumulasi Pemakaian:",
                     fontSize = 11.sp,
-                    color = PlnTextMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
                     text = "${numberFormat.format(annualTotal.toLong())} Unit / Item",
@@ -633,7 +660,7 @@ private fun FastMovingItemsCard(
             Text(
                 text = "Material dengan rotasi perputaran tercepat",
                 fontSize = 11.sp,
-                color = PlnTextMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -642,7 +669,7 @@ private fun FastMovingItemsCard(
                 Text(
                     text = "Belum ada transaksi pemakaian tercatat",
                     fontSize = 12.sp,
-                    color = PlnTextMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 12.dp)
                 )
             } else {
@@ -685,7 +712,7 @@ private fun FastMovingItemsCard(
                                     Text(
                                         text = item.itemCode,
                                         fontSize = 10.sp,
-                                        color = PlnTextMuted
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -707,13 +734,13 @@ private fun FastMovingItemsCard(
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(3.dp)),
                             color = if (index == 0) PlnDeepCyan else PlnVibrantCyan,
-                            trackColor = Color(0xFFF1F5F9)
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant
                         )
                     }
                     if (index < items.size - 1) {
                         HorizontalDivider(
                             modifier = Modifier.padding(vertical = 4.dp),
-                            color = Color(0xFFF1F5F9)
+                            color = MaterialTheme.colorScheme.surfaceVariant
                         )
                     }
                 }
@@ -759,7 +786,7 @@ private fun UsageByFunctionCard(
             Text(
                 text = "Distribusi material berdasarkan peruntukan pekerjaan",
                 fontSize = 11.sp,
-                color = PlnTextMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -768,7 +795,7 @@ private fun UsageByFunctionCard(
                 Text(
                     text = "Belum ada alokasi data pekerjaan",
                     fontSize = 12.sp,
-                    color = PlnTextMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 12.dp)
                 )
             } else {
@@ -813,7 +840,7 @@ private fun UsageByFunctionCard(
                                 Text(
                                     text = "${numberFormat.format(item.totalQty.toLong())} unit",
                                     fontSize = 11.sp,
-                                    color = PlnTextMuted
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
@@ -833,7 +860,7 @@ private fun UsageByFunctionCard(
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(3.dp)),
                             color = color,
-                            trackColor = Color(0xFFF1F5F9)
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant
                         )
                     }
                 }

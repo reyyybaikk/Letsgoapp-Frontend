@@ -10,6 +10,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AssignmentReturn
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,38 +25,51 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.network.ApiErrorMessage
 import com.example.letsgoapp.data.remote.dto.*
 import com.example.letsgoapp.presentation.screens.transaction.tug4_penerimaan.SelectedItem
+import com.example.letsgoapp.presentation.screens.transaction.OperationalUnitsFetchResult
+import com.example.letsgoapp.presentation.screens.transaction.fetchMasterData
+import com.example.letsgoapp.presentation.screens.transaction.fetchOperationalUnitsFresh
 import com.example.letsgoapp.ui.theme.*
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import java.text.SimpleDateFormat
 import java.util.*
+import com.example.letsgoapp.presentation.components.TransactionSuccessDialog
+import com.example.letsgoapp.presentation.screens.transaction.TugHeroCard
+import com.example.letsgoapp.presentation.screens.transaction.TugPageBackground
+import com.example.letsgoapp.presentation.screens.transaction.TugUiBlue
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Tug10Screen(
     userWarehouseId: String?,
     onNavigateBack: () -> Unit,
-    onNavigateToScan: () -> Unit
+    onNavigateToScan: () -> Unit,
+    showTopBar: Boolean = true,
+    modifier: Modifier = Modifier
 ) {
     val isDarkMode = LocalIsDarkMode.current
     val textColor = if (isDarkMode) PlnDarkTextPrimary else PlnTextDark
     val mutedColor = if (isDarkMode) PlnDarkTextMuted else Color(0xFF64748B)
-    val cardColor = if (isDarkMode) PlnDarkSurface else Color.White
+    val cardColor = MaterialTheme.colorScheme.surface
     val borderColor = if (isDarkMode) PlnDarkBorder else PlnGrayBorder
     val textFieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = PlnVibrantCyan,
+        focusedBorderColor = TugUiBlue,
         unfocusedBorderColor = borderColor,
         focusedTextColor = textColor,
         unfocusedTextColor = textColor,
-        focusedLabelColor = PlnVibrantCyan,
+        focusedLabelColor = TugUiBlue,
         unfocusedLabelColor = mutedColor,
         focusedPlaceholderColor = mutedColor,
         unfocusedPlaceholderColor = mutedColor,
-        focusedContainerColor = if (isDarkMode) Color(0xFF151E2E) else Color.White,
-        unfocusedContainerColor = if (isDarkMode) Color(0xFF151E2E) else Color.White
+        focusedContainerColor = cardColor,
+        unfocusedContainerColor = cardColor
     )
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -63,6 +78,7 @@ fun Tug10Screen(
 
     var isLoading by remember { mutableStateOf(false) }
     var successMessage by remember { mutableStateOf<String?>(null) }
+    var showSuccessDialog by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     // --- State Data Real dari Database Supabase ---
@@ -72,57 +88,64 @@ fun Tug10Screen(
     var realCategories by remember { mutableStateOf<List<CategoryItemDto>>(emptyList()) }
     var realFunctions by remember { mutableStateOf<List<String>>(emptyList()) }
     var realWorks by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isLoadingUnits by remember { mutableStateOf(false) }
+    var unitLoadError by remember { mutableStateOf<String?>(null) }
 
     // State Katalog Material Real dengan Live Search Filter
     var realItemsKatalog by remember { mutableStateOf<List<MaterialItemDto>>(emptyList()) }
     var isSearchingItems by remember { mutableStateOf(false) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
 
+    suspend fun refreshOperationalUnits() {
+        isLoadingUnits = true
+        unitLoadError = null
+        try {
+            when (val result = fetchOperationalUnitsFresh()) {
+                is OperationalUnitsFetchResult.Loaded -> {
+                    realUnits = result.units
+                    if (result.units.isEmpty()) {
+                        unitLoadError = "Belum ada unit operasional aktif di master data."
+                    }
+                }
+                is OperationalUnitsFetchResult.Failed -> unitLoadError = result.message
+            }
+        } finally {
+            isLoadingUnits = false
+        }
+    }
+
     // Fetch Master Data dari Supabase saat layar dibuka
     LaunchedEffect(Unit) {
-        coroutineScope.launch {
-            try {
-                // 1. Gudang Real
-                val whRes = ApiClient.apiService.getWarehouses()
-                if (whRes.isSuccessful && whRes.body()?.success == true) {
-                    val warehouses = whRes.body()?.warehouses ?: emptyList()
-                    realWarehouses = if (userWarehouseId.isNullOrBlank()) warehouses
-                    else warehouses.filter { it.id == userWarehouseId }
+        supervisorScope {
+            listOf(
+                async {
+                    fetchMasterData("warehouses") { ApiClient.apiService.getWarehouses() }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.warehouses?.let { warehouses ->
+                            realWarehouses = if (userWarehouseId.isNullOrBlank()) warehouses
+                            else warehouses.filter { it.id == userWarehouseId }
+                        }
+                },
+                async {
+                    refreshOperationalUnits()
+                },
+                async {
+                    fetchMasterData("item categories") { ApiClient.apiService.getCategories() }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.categories
+                        ?.let { realCategories = it }
+                },
+                async {
+                    fetchMasterData("functions and works") { ApiClient.apiService.getFunctionsWorks() }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.let {
+                            realFunctions = it.functions ?: emptyList()
+                            realWorks = it.works ?: emptyList()
+                        }
+                },
+                async {
+                    fetchMasterData("initial item catalog") { ApiClient.apiService.searchItems(limit = 30) }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.items
+                        ?.let { realItemsKatalog = it }
                 }
-
-                // 2. Unit Operasional Real
-                val unitRes = ApiClient.apiService.getUnits()
-                if (unitRes.isSuccessful && unitRes.body()?.success == true) {
-                    realUnits = unitRes.body()?.units ?: emptyList()
-                }
-
-                // 3. Pejabat / Pemeriksa Gudang Real
-                val offRes = ApiClient.apiService.getOfficers(position = "PEMERIKSA")
-                if (offRes.isSuccessful && offRes.body()?.success == true) {
-                    realOfficers = offRes.body()?.officers ?: emptyList()
-                }
-
-                // 4. Kategori Barang Real
-                val catRes = ApiClient.apiService.getCategories()
-                if (catRes.isSuccessful && catRes.body()?.success == true) {
-                    realCategories = catRes.body()?.categories ?: emptyList()
-                }
-
-                // 5. Fungsi/Bidang & Pekerjaan Real
-                val fwRes = ApiClient.apiService.getFunctionsWorks()
-                if (fwRes.isSuccessful && fwRes.body()?.success == true) {
-                    realFunctions = fwRes.body()?.functions ?: emptyList()
-                    realWorks = fwRes.body()?.works ?: emptyList()
-                }
-
-                // 6. Katalog Barang Awal
-                val itemRes = ApiClient.apiService.searchItems(limit = 30)
-                if (itemRes.isSuccessful && itemRes.body()?.success == true) {
-                    realItemsKatalog = itemRes.body()?.items ?: emptyList()
-                }
-            } catch (e: Exception) {
-                // Ignore
-            }
+            ).awaitAll()
         }
     }
 
@@ -190,11 +213,39 @@ fun Tug10Screen(
     var expandedPekerjaan by remember { mutableStateOf(false) }
 
     // ==========================================
-    // 6. Pilih Pemeriksa (Dropdown Real DB, Default Kosong)
+    // 6. Pilih Pemeriksa dan isi nama Penerima secara terpisah
     // ==========================================
     var selectedPemeriksa by remember { mutableStateOf<OfficerItemDto?>(null) }
     var expandedPemeriksa by remember { mutableStateOf(false) }
     var inputPenerima by remember { mutableStateOf("") }
+    var isLoadingSigners by remember { mutableStateOf(false) }
+    var signerLoadError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(selectedGudang?.id) {
+        val warehouseId = selectedGudang?.id
+        selectedPemeriksa = null
+        signerLoadError = null
+        realOfficers = emptyList()
+        if (warehouseId.isNullOrBlank()) {
+            isLoadingSigners = false
+            return@LaunchedEffect
+        }
+
+        isLoadingSigners = true
+        try {
+            val response = fetchMasterData("authorized TUG-10 signers") {
+                ApiClient.apiService.getTug10Signers(warehouseId)
+            }
+            if (response?.isSuccessful == true && response.body()?.success == true) {
+                realOfficers = response.body()?.officers.orEmpty()
+            } else {
+                signerLoadError = "Daftar Pemeriksa/PIC Gudang gagal dimuat. Coba pilih gudang kembali."
+                Toast.makeText(context, signerLoadError, Toast.LENGTH_SHORT).show()
+            }
+        } finally {
+            isLoadingSigners = false
+        }
+    }
 
     // ==========================================
     // CARD LANJUTAN: INPUT ITEM / MATERIAL
@@ -242,22 +293,30 @@ fun Tug10Screen(
     val itemsList = remember { mutableStateListOf<SelectedItem>() }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Pengembalian Barang (TUG 10)", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = PlnDeepCyan,
-                    titleContentColor = Color.White,
-                    navigationIconContentColor = Color.White
-                )
-            )
+        modifier = modifier.fillMaxSize(),
+        contentWindowInsets = if (showTopBar) {
+            ScaffoldDefaults.contentWindowInsets
+        } else {
+            WindowInsets(0, 0, 0, 0)
         },
-        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            if (showTopBar) {
+                TopAppBar(
+                    title = { Text("Buat transaksi", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = TugUiBlue,
+                        titleContentColor = Color.White,
+                        navigationIconContentColor = Color.White
+                    )
+                )
+            }
+        },
+        containerColor = TugPageBackground(),
         bottomBar = {
             Surface(
                 color = cardColor,
@@ -296,14 +355,19 @@ fun Tug10Screen(
                                 return@Button
                             }
                             if (selectedPemeriksa == null) {
-                                Toast.makeText(context, "Harap pilih Tim Pemeriksa!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Harap pilih petugas Penerima/Pemeriksa!", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
                             if (inputPenerima.isBlank()) {
                                 Toast.makeText(context, "Harap isi nama Penerima!", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
-                            val inspectorName = selectedPemeriksa?.officerName?.trim().orEmpty()
+                            val signerName = selectedPemeriksa?.officerName?.trim().orEmpty()
+                            if (signerName.isBlank()) {
+                                Toast.makeText(context, "Nama petugas Penerima/Pemeriksa tidak tersedia.", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            val inspectorName = signerName
                             val recipientName = inputPenerima.trim()
                             if (inspectorName.replace(Regex("\\s+"), " ")
                                     .equals(recipientName.replace(Regex("\\s+"), " "), ignoreCase = true)
@@ -331,8 +395,8 @@ fun Tug10Screen(
                                         targetUnitId = selectedUnit?.id,
                                         workName = selectedPekerjaan,
                                         functionName = selectedFungsi,
-                                        inspectorName = selectedPemeriksa?.officerName,
-                                        recipientName = inputPenerima.trim(),
+                                        inspectorName = inspectorName,
+                                        recipientName = recipientName,
                                         items = itemsList.map {
                                             TransactionItemRequest(
                                                 itemId = it.id,
@@ -345,13 +409,13 @@ fun Tug10Screen(
                                     )
                                     val res = ApiClient.apiService.createTransaction(req)
                                     if (res.isSuccessful && res.body()?.success == true) {
-                                        successMessage = "Draft TUG 10 tersimpan. Dokumen menunggu tanda tangan dan approval sebelum terbit."
-                                        Toast.makeText(context, "Draft TUG 10 tersimpan", Toast.LENGTH_LONG).show()
+                                        successMessage = "Draft TUG 10 berhasil tersimpan. Dokumen menunggu tanda tangan dan approval."
+                                        showSuccessDialog = true
                                     } else {
                                         errorMessage = res.body()?.message ?: "Gagal submit pengembalian"
                                     }
                                 } catch (e: Exception) {
-                                    errorMessage = "Koneksi backend: ${e.localizedMessage}"
+                                    errorMessage = ApiErrorMessage.fromThrowable(e, "Gagal mengirim pengembalian.")
                                 } finally {
                                     isLoading = false
                                 }
@@ -361,7 +425,7 @@ fun Tug10Screen(
                             .fillMaxWidth()
                             .height(48.dp),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PlnDeepCyan),
+                        colors = ButtonDefaults.buttonColors(containerColor = TugUiBlue),
                         enabled = !isLoading && itemsList.isNotEmpty()
                     ) {
                         if (isLoading) {
@@ -378,7 +442,7 @@ fun Tug10Screen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .background(if (isDarkMode) PlnDarkBackground else PlnGraySurface)
+                .background(TugPageBackground())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -420,10 +484,17 @@ fun Tug10Screen(
             // CARD 1: INFORMASI HEADER PENGEMBALIAN (BERURUTAN)
             // ==========================================
             item {
+                TugHeroCard(
+                    title = "Pengembalian Barang",
+                    subtitle = "TUG 10 • Catat material yang dikembalikan",
+                    icon = Icons.AutoMirrored.Filled.AssignmentReturn
+                )
+            }
+            item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(14.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -435,7 +506,7 @@ fun Tug10Screen(
                             "1. Informasi Header Pengembalian (TUG 10)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = PlnDeepCyan
+                            color = TugUiBlue
                         )
 
                         // 1. Tanggal Return (Kalender / DatePicker)
@@ -491,7 +562,9 @@ fun Tug10Screen(
                         // 3. Dari Unit Operasional (Dropdown Real DB, Persis seperti Diterima di Gudang)
                         ExposedDropdownMenuBox(
                             expanded = expandedUnit,
-                            onExpandedChange = { expandedUnit = !expandedUnit }
+                            onExpandedChange = {
+                                if (realUnits.isNotEmpty()) expandedUnit = !expandedUnit
+                            }
                         ) {
                             OutlinedTextField(
                                 value = selectedUnit?.unitName ?: "",
@@ -520,6 +593,28 @@ fun Tug10Screen(
                                             expandedUnit = false
                                         }
                                     )
+                                }
+                            }
+                        }
+                        if (isLoadingUnits || unitLoadError != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isLoadingUnits) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
+                                Text(
+                                    text = if (isLoadingUnits) "Memuat unit operasional..." else unitLoadError.orEmpty(),
+                                    modifier = Modifier.weight(1f),
+                                    color = if (isLoadingUnits) mutedColor else MaterialTheme.colorScheme.error,
+                                    fontSize = 11.sp
+                                )
+                                if (!isLoadingUnits) {
+                                    TextButton(onClick = { coroutineScope.launch { refreshOperationalUnits() } }) {
+                                        Text("Coba lagi")
+                                    }
                                 }
                             }
                         }
@@ -597,7 +692,7 @@ fun Tug10Screen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        // 6. Pilih Pemeriksa (warehouse_officers position_type PEMERIKSA)
+                        // Pilih pemeriksa terdaftar untuk tanda tangan.
                         ExposedDropdownMenuBox(
                             expanded = expandedPemeriksa,
                             onExpandedChange = { expandedPemeriksa = !expandedPemeriksa }
@@ -606,8 +701,8 @@ fun Tug10Screen(
                                 value = selectedPemeriksa?.let { "${it.officerName} (${it.roleTitle ?: "Pemeriksa"})" } ?: "",
                                 onValueChange = {},
                                 readOnly = true,
-                                label = { Text("6. Pilih Pemeriksa Gudang", fontSize = 11.sp) },
-                                placeholder = { Text("Pilih Tim Pemeriksa Pengembalian...", fontSize = 11.sp) },
+                                label = { Text("6. Penerima / Pemeriksa", fontSize = 11.sp) },
+                                placeholder = { Text("Pilih satu petugas penerima/pemeriksa...", fontSize = 11.sp) },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedPemeriksa) },
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth().menuAnchor()
@@ -617,19 +712,36 @@ fun Tug10Screen(
                                 onDismissRequest = { expandedPemeriksa = false },
                                 modifier = Modifier.heightIn(max = 300.dp)
                             ) {
-                                realOfficers.forEach { pm ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text(pm.officerName, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                                Text(pm.roleTitle ?: "Tim Pemeriksa", fontSize = 10.sp, color = PlnTextMuted)
-                                            }
-                                        },
-                                        onClick = {
-                                            selectedPemeriksa = pm
-                                            expandedPemeriksa = false
-                                        }
+                                when {
+                                    isLoadingSigners -> DropdownMenuItem(
+                                        text = { Text("Memuat petugas berwenang...") },
+                                        onClick = {},
+                                        enabled = false
                                     )
+                                    signerLoadError != null -> DropdownMenuItem(
+                                        text = { Text(signerLoadError.orEmpty()) },
+                                        onClick = {},
+                                        enabled = false
+                                    )
+                                    realOfficers.isEmpty() -> DropdownMenuItem(
+                                        text = { Text("Tidak ada Pemeriksa/PIC Gudang aktif untuk gudang ini.") },
+                                        onClick = {},
+                                        enabled = false
+                                    )
+                                    else -> realOfficers.forEach { pm ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(pm.officerName, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                    Text(pm.roleTitle ?: "Petugas berwenang", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            },
+                                            onClick = {
+                                                selectedPemeriksa = pm
+                                                expandedPemeriksa = false
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -643,8 +755,8 @@ fun Tug10Screen(
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(14.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -656,7 +768,7 @@ fun Tug10Screen(
                             "2. Input Item Material Dikembalikan",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = PlnDeepCyan
+                            color = TugUiBlue
                         )
 
                         // 1. Scan / Jenis Kategori (Dropdown + Tombol Scan QR)
@@ -746,7 +858,7 @@ fun Tug10Screen(
                                             Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
                                         }
                                     } else {
-                                        Icon(Icons.Default.Search, contentDescription = "Search", tint = PlnTextMuted)
+                                        Icon(Icons.Default.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 },
                                 shape = RoundedCornerShape(10.dp),
@@ -764,7 +876,7 @@ fun Tug10Screen(
                                             Column(modifier = Modifier.fillMaxWidth()) {
                                                 Text(item.itemCode, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = PlnVibrantCyan)
                                                 Text(item.name, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                                                Text("Satuan: ${item.unitOfMeasure}", fontSize = 9.sp, color = PlnTextMuted)
+                                                Text("Satuan: ${item.unitOfMeasure}", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
                                         },
                                         onClick = {
@@ -773,7 +885,7 @@ fun Tug10Screen(
                                             expandedBarangDropdown = false
                                         }
                                     )
-                                    Divider(thickness = 0.5.dp, color = PlnGrayBorder.copy(alpha = 0.5f))
+                                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                                 }
                             }
                         }
@@ -791,9 +903,9 @@ fun Tug10Screen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Material Terpilih:", fontSize = 10.sp, color = PlnDeepCyan, fontWeight = FontWeight.Bold)
+                                        Text("Material Terpilih:", fontSize = 10.sp, color = TugUiBlue, fontWeight = FontWeight.Bold)
                                         Text("${item.itemCode} - ${item.name}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                        Text("Satuan: ${item.unitOfMeasure}", fontSize = 10.sp, color = PlnTextMuted)
+                                        Text("Satuan: ${item.unitOfMeasure}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = StatusGreenText, modifier = Modifier.size(20.dp))
                                 }
@@ -877,7 +989,7 @@ fun Tug10Screen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PlnIceBlue, contentColor = PlnDeepCyan)
+                            colors = ButtonDefaults.buttonColors(containerColor = PlnIceBlue, contentColor = TugUiBlue)
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -904,7 +1016,7 @@ fun Tug10Screen(
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         shape = RoundedCornerShape(12.dp),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                     ) {
                         Column(
                             modifier = Modifier
@@ -934,7 +1046,7 @@ fun Tug10Screen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Qty: ${item.quantity.toInt()} ${item.uom}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PlnDeepCyan)
+                                Text("Qty: ${item.quantity.toInt()} ${item.uom}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TugUiBlue)
                                 Text("Status: ${item.remarks}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (item.remarks.contains("RUSAK")) StatusRedText else StatusGreenText)
                             }
                         }
@@ -942,5 +1054,27 @@ fun Tug10Screen(
                 }
             }
         }
+    }
+
+    if (showSuccessDialog) {
+        TransactionSuccessDialog(
+            title = "Pengembalian Berhasil Disimpan!",
+            message = "Draft dokumen TUG 10 Pengembalian Material telah berhasil terkirim dan tercatat di sistem.",
+            onDismiss = {
+                showSuccessDialog = false
+                onNavigateBack()
+            },
+            onPrimaryAction = {
+                showSuccessDialog = false
+                onNavigateBack()
+            },
+            primaryButtonText = "Kembali ke Beranda",
+            secondaryButtonText = "Buat Pengembalian Baru",
+            onSecondaryAction = {
+                showSuccessDialog = false
+                itemsList.clear()
+                successMessage = null
+            }
+        )
     }
 }

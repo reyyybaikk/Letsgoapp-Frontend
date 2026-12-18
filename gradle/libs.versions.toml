@@ -15,6 +15,8 @@ navigationCompose = "2.8.3"
 lifecycleViewmodelCompose = "2.8.6"
 camerax = "1.4.0"
 barcodeScanning = "18.3.1"
+playServicesLocation = "21.3.0"
+firebaseMessaging = "24.1.1"
 room = "2.7.2"
 ksp = "2.2.10-2.0.2"
 
@@ -54,6 +56,8 @@ androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", 
 androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 play-services-mlkit-barcode = { group = "com.google.android.gms", name = "play-services-mlkit-barcode-scanning", version.ref = "barcodeScanning" }
+play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
+firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging", version.ref = "firebaseMessaging" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

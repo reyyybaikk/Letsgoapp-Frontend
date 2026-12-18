@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.network.ApiErrorMessage
 import com.example.letsgoapp.data.remote.dto.ItemDetailResponse
 import com.example.letsgoapp.ui.theme.*
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -83,7 +84,7 @@ fun ScannerScreen(
                     errorMessage = "Material '$code' tidak ditemukan"
                 }
             } catch (e: Exception) {
-                errorMessage = "Gagal memindai: ${e.localizedMessage}"
+                errorMessage = ApiErrorMessage.fromThrowable(e, "Gagal mencari material.")
             } finally {
                 isLoading = false
             }
@@ -242,7 +243,7 @@ fun ScannerScreen(
                     .fillMaxWidth()
                     .navigationBarsPadding(),
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                color = Color.White,
+                color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 16.dp
             ) {
                 Column(
@@ -254,7 +255,7 @@ fun ScannerScreen(
                             .width(40.dp)
                             .height(4.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(PlnGrayBorder)
+                            .background(MaterialTheme.colorScheme.outline)
                             .align(Alignment.CenterHorizontally)
                     )
 
@@ -266,11 +267,11 @@ fun ScannerScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.itemCode, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PlnVibrantCyan)
                             Text(item.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                            Text("Satuan: ${item.unitOfMeasure}", fontSize = 11.sp, color = PlnTextMuted)
+                            Text("Satuan: ${item.unitOfMeasure}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
 
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Stok Tersedia", fontSize = 10.sp, color = PlnTextMuted)
+                            Text("Stok Tersedia", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 text = "${scannedResult?.stock?.currentStock?.toInt() ?: 0} ${item.unitOfMeasure}",
                                 fontSize = 16.sp,
@@ -297,13 +298,13 @@ fun ScannerScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text("Qty Koli: ${koli.qty} ${koli.uom}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                    Text("Gudang: ${koli.warehouseCode}", fontSize = 11.sp, color = PlnTextMuted)
+                                    Text("Gudang: ${koli.warehouseCode}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (koli.contract.isNotBlank()) {
-                                    Text("No. Kontrak: ${koli.contract}", fontSize = 10.sp, color = PlnTextMuted)
+                                    Text("No. Kontrak: ${koli.contract}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (koli.date.isNotBlank()) {
-                                    Text("Tgl Terima: ${koli.date}", fontSize = 10.sp, color = PlnTextMuted)
+                                    Text("Tgl Terima: ${koli.date}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }

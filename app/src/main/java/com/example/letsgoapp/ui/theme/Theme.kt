@@ -30,7 +30,14 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = PlnDarkTextPrimary,
     surfaceVariant = PlnDarkCard,
     onSurfaceVariant = PlnDarkTextMuted,
-    outline = PlnDarkBorder
+    outline = PlnDarkBorder,
+    surfaceDim = PlnDarkBackground,
+    surfaceBright = Color(0xFF3B4D66),
+    surfaceContainerLowest = Color(0xFF151E2E),
+    surfaceContainerLow = PlnDarkSurface,
+    surfaceContainer = PlnDarkCard,
+    surfaceContainerHigh = Color(0xFF2A3950),
+    surfaceContainerHighest = Color(0xFF334155)
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -41,15 +48,23 @@ private val LightColorScheme = lightColorScheme(
     secondary = PlnVibrantCyan,
     onSecondary = Color.White,
     tertiary = PlnYellow,
-    background = Color.White,
+    background = PlnGraySurface,
     onBackground = PlnTextDark,
     surface = Color.White,
     onSurface = PlnTextDark,
     surfaceVariant = PlnIceBlue,
     onSurfaceVariant = PlnTextDark,
-    outline = PlnGrayBorder
+    outline = PlnGrayBorder,
+    surfaceDim = Color(0xFFE0E9ED),
+    surfaceBright = Color.White,
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color.White,
+    surfaceContainer = Color(0xFFF8FAFC),
+    surfaceContainerHigh = Color(0xFFF1F6F8),
+    surfaceContainerHighest = Color(0xFFE7F0F3)
 )
 
+@Suppress("DEPRECATION")
 @Composable
 fun LetsGoAppTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -60,9 +75,14 @@ fun LetsGoAppTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
+            // statusBarColor deprecated pada API 35+ (edge-to-edge). Tetap dipertahankan
+            // agar tampilan status bar pada perangkat lama tidak berubah.
             val statusBarColor = if (darkTheme) PlnDarkBackground else PlnDeepCyan
             window.statusBarColor = statusBarColor.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = !darkTheme
+            }
         }
     }
 

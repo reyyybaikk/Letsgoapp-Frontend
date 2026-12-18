@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -29,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.letsgoapp.ui.theme.*
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.network.ApiErrorMessage
 import com.example.letsgoapp.data.remote.dto.OfficerTemporaryCredential
 import kotlinx.coroutines.launch
 
@@ -62,7 +64,7 @@ fun AccountScreen(
                 )
             )
         },
-        containerColor = if (isDarkMode) PlnDarkBackground else PlnGraySurface
+        containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
         Column(
             modifier = Modifier
@@ -74,7 +76,7 @@ fun AccountScreen(
         ) {
             // Profile Card
             Card(
-                colors = CardDefaults.cardColors(containerColor = if (isDarkMode) PlnDarkSurface else Color.White),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(16.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -123,7 +125,7 @@ fun AccountScreen(
 
             // Tampilan / Tema Mode Gelap & Terang
             Card(
-                colors = CardDefaults.cardColors(containerColor = if (isDarkMode) PlnDarkSurface else Color.White),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(16.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -190,7 +192,7 @@ fun AccountScreen(
 
             // Information Section
             Card(
-                colors = CardDefaults.cardColors(containerColor = if (isDarkMode) PlnDarkSurface else Color.White),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(16.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -225,7 +227,7 @@ fun AccountScreen(
 
             if (userRole == "admin") {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = if (isDarkMode) PlnDarkSurface else Color.White),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -276,7 +278,7 @@ fun AccountScreen(
                     .fillMaxWidth()
                     .height(48.dp)
             ) {
-                Icon(Icons.Default.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Keluar dari Akun (Logout)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
@@ -310,8 +312,10 @@ fun AccountScreen(
                                             ?: "Akun belum dapat dibuat. Pastikan migrasi akun petugas sudah diterapkan."
                                     }
                                 } catch (error: Exception) {
-                                    credentialError = error.localizedMessage
-                                        ?: "Koneksi ke server gagal."
+                                    credentialError = ApiErrorMessage.fromThrowable(
+                                        error,
+                                        "Akun belum dapat dibuat. Periksa koneksi lalu coba lagi."
+                                    )
                                 } finally {
                                     isProvisioning = false
                                 }
@@ -355,8 +359,10 @@ fun AccountScreen(
                                             ?: "Password sementara belum dapat diterbitkan ulang."
                                     }
                                 } catch (error: Exception) {
-                                    credentialError = error.localizedMessage
-                                        ?: "Koneksi ke server gagal."
+                                    credentialError = ApiErrorMessage.fromThrowable(
+                                        error,
+                                        "Password sementara belum dapat diterbitkan ulang."
+                                    )
                                 } finally {
                                     isResettingPasswords = false
                                 }

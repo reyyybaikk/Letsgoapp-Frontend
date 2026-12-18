@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,38 +24,51 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.network.ApiErrorMessage
 import com.example.letsgoapp.data.remote.dto.*
 import com.example.letsgoapp.presentation.screens.transaction.tug4_penerimaan.SelectedItem
+import com.example.letsgoapp.presentation.screens.transaction.OperationalUnitsFetchResult
+import com.example.letsgoapp.presentation.screens.transaction.fetchMasterData
+import com.example.letsgoapp.presentation.screens.transaction.fetchOperationalUnitsFresh
 import com.example.letsgoapp.ui.theme.*
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import java.text.SimpleDateFormat
 import java.util.*
+import com.example.letsgoapp.presentation.components.TransactionSuccessDialog
+import com.example.letsgoapp.presentation.screens.transaction.TugHeroCard
+import com.example.letsgoapp.presentation.screens.transaction.TugPageBackground
+import com.example.letsgoapp.presentation.screens.transaction.TugUiBlue
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Tug9Screen(
     userWarehouseId: String?,
     onNavigateBack: () -> Unit,
-    onNavigateToScan: () -> Unit
+    onNavigateToScan: () -> Unit,
+    showTopBar: Boolean = true,
+    modifier: Modifier = Modifier
 ) {
     val isDarkMode = LocalIsDarkMode.current
     val textColor = if (isDarkMode) PlnDarkTextPrimary else PlnTextDark
     val mutedColor = if (isDarkMode) PlnDarkTextMuted else Color(0xFF64748B)
-    val cardColor = if (isDarkMode) PlnDarkSurface else Color.White
+    val cardColor = MaterialTheme.colorScheme.surface
     val borderColor = if (isDarkMode) PlnDarkBorder else PlnGrayBorder
     val textFieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = PlnVibrantCyan,
+        focusedBorderColor = TugUiBlue,
         unfocusedBorderColor = borderColor,
         focusedTextColor = textColor,
         unfocusedTextColor = textColor,
-        focusedLabelColor = PlnVibrantCyan,
+        focusedLabelColor = TugUiBlue,
         unfocusedLabelColor = mutedColor,
         focusedPlaceholderColor = mutedColor,
         unfocusedPlaceholderColor = mutedColor,
-        focusedContainerColor = if (isDarkMode) Color(0xFF151E2E) else Color.White,
-        unfocusedContainerColor = if (isDarkMode) Color(0xFF151E2E) else Color.White
+        focusedContainerColor = cardColor,
+        unfocusedContainerColor = cardColor
     )
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -63,6 +77,7 @@ fun Tug9Screen(
 
     var isLoading by remember { mutableStateOf(false) }
     var successMessage by remember { mutableStateOf<String?>(null) }
+    var showSuccessDialog by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     // --- State Master Data dari Supabase ---
@@ -74,67 +89,79 @@ fun Tug9Screen(
     var realCategories by remember { mutableStateOf<List<CategoryItemDto>>(emptyList()) }
     var realFunctions by remember { mutableStateOf<List<String>>(emptyList()) }
     var realWorks by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isLoadingUnits by remember { mutableStateOf(false) }
+    var unitLoadError by remember { mutableStateOf<String?>(null) }
 
     // State Katalog Material Real dengan Live Search Filter
     var realItemsKatalog by remember { mutableStateOf<List<MaterialItemDto>>(emptyList()) }
     var isSearchingItems by remember { mutableStateOf(false) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
 
+    suspend fun refreshOperationalUnits() {
+        isLoadingUnits = true
+        unitLoadError = null
+        try {
+            when (val result = fetchOperationalUnitsFresh()) {
+                is OperationalUnitsFetchResult.Loaded -> {
+                    realUnits = result.units
+                    if (result.units.isEmpty()) {
+                        unitLoadError = "Belum ada unit operasional aktif di master data."
+                    }
+                }
+                is OperationalUnitsFetchResult.Failed -> unitLoadError = result.message
+            }
+        } finally {
+            isLoadingUnits = false
+        }
+    }
+
     // Fetch Master Data saat layar dibuka
     LaunchedEffect(Unit) {
-        coroutineScope.launch {
-            try {
-                // 1. Gudang Real
-                val whRes = ApiClient.apiService.getWarehouses()
-                if (whRes.isSuccessful && whRes.body()?.success == true) {
-                    val warehouses = whRes.body()?.warehouses ?: emptyList()
-                    realWarehouses = if (userWarehouseId.isNullOrBlank()) warehouses
-                    else warehouses.filter { it.id == userWarehouseId }
+        supervisorScope {
+            listOf(
+                async {
+                    fetchMasterData("warehouses") { ApiClient.apiService.getWarehouses() }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.warehouses?.let { warehouses ->
+                            realWarehouses = if (userWarehouseId.isNullOrBlank()) warehouses
+                            else warehouses.filter { it.id == userWarehouseId }
+                        }
+                },
+                async {
+                    refreshOperationalUnits()
+                },
+                async {
+                    fetchMasterData("contracts") { ApiClient.apiService.getContracts() }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.contracts
+                        ?.let { realContracts = it }
+                },
+                async {
+                    fetchMasterData("warehouse officers") { ApiClient.apiService.getOfficers() }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.officers
+                        ?.let { realOfficers = it }
+                },
+                async {
+                    fetchMasterData("inspectors") { ApiClient.apiService.getOfficers(position = "PEMERIKSA") }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.officers
+                        ?.let { realInspectors = it }
+                },
+                async {
+                    fetchMasterData("item categories") { ApiClient.apiService.getCategories() }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.categories
+                        ?.let { realCategories = it }
+                },
+                async {
+                    fetchMasterData("functions and works") { ApiClient.apiService.getFunctionsWorks() }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.let {
+                            realFunctions = it.functions ?: emptyList()
+                            realWorks = it.works ?: emptyList()
+                        }
+                },
+                async {
+                    fetchMasterData("initial item catalog") { ApiClient.apiService.searchItems(limit = 30) }
+                        ?.takeIf { it.isSuccessful && it.body()?.success == true }?.body()?.items
+                        ?.let { realItemsKatalog = it }
                 }
-
-                // 2. Unit Operasional Real
-                val unitRes = ApiClient.apiService.getUnits()
-                if (unitRes.isSuccessful && unitRes.body()?.success == true) {
-                    realUnits = unitRes.body()?.units ?: emptyList()
-                }
-
-                // 3. Kontrak Real
-                val contractRes = ApiClient.apiService.getContracts()
-                if (contractRes.isSuccessful && contractRes.body()?.success == true) {
-                    realContracts = contractRes.body()?.contracts ?: emptyList()
-                }
-
-                // 4. Pejabat / PIC Pengeluaran Real
-                val offRes = ApiClient.apiService.getOfficers()
-                if (offRes.isSuccessful && offRes.body()?.success == true) {
-                    realOfficers = offRes.body()?.officers ?: emptyList()
-                }
-                val inspectorRes = ApiClient.apiService.getOfficers(position = "PEMERIKSA")
-                if (inspectorRes.isSuccessful && inspectorRes.body()?.success == true) {
-                    realInspectors = inspectorRes.body()?.officers ?: emptyList()
-                }
-
-                // 5. Kategori Barang Real
-                val catRes = ApiClient.apiService.getCategories()
-                if (catRes.isSuccessful && catRes.body()?.success == true) {
-                    realCategories = catRes.body()?.categories ?: emptyList()
-                }
-
-                // 6. Fungsi/Bidang & Pekerjaan Real
-                val fwRes = ApiClient.apiService.getFunctionsWorks()
-                if (fwRes.isSuccessful && fwRes.body()?.success == true) {
-                    realFunctions = fwRes.body()?.functions ?: emptyList()
-                    realWorks = fwRes.body()?.works ?: emptyList()
-                }
-
-                // 7. Katalog Barang Awal
-                val itemRes = ApiClient.apiService.searchItems(limit = 30)
-                if (itemRes.isSuccessful && itemRes.body()?.success == true) {
-                    realItemsKatalog = itemRes.body()?.items ?: emptyList()
-                }
-            } catch (e: Exception) {
-                // Ignore
-            }
+            ).awaitAll()
         }
     }
 
@@ -286,22 +313,30 @@ fun Tug9Screen(
     val isFormComplete = isHeaderValid && itemsList.isNotEmpty()
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Pemakaian Material (TUG 9)", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = PlnDeepCyan,
-                    titleContentColor = Color.White,
-                    navigationIconContentColor = Color.White
-                )
-            )
+        modifier = modifier.fillMaxSize(),
+        contentWindowInsets = if (showTopBar) {
+            ScaffoldDefaults.contentWindowInsets
+        } else {
+            WindowInsets(0, 0, 0, 0)
         },
-        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            if (showTopBar) {
+                TopAppBar(
+                    title = { Text("Buat transaksi", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = TugUiBlue,
+                        titleContentColor = Color.White,
+                        navigationIconContentColor = Color.White
+                    )
+                )
+            }
+        },
+        containerColor = TugPageBackground(),
         bottomBar = {
             Surface(
                 color = cardColor,
@@ -424,13 +459,13 @@ fun Tug9Screen(
 
                                     val res = ApiClient.apiService.createTransaction(req)
                                     if (res.isSuccessful && res.body()?.success == true) {
-                                        successMessage = "Draft TUG 9 tersimpan. Dokumen menunggu tanda tangan dan approval sebelum terbit."
-                                        Toast.makeText(context, "Draft TUG 9 tersimpan", Toast.LENGTH_LONG).show()
+                                        successMessage = "Draft TUG 9 berhasil tersimpan. Dokumen menunggu tanda tangan dan approval."
+                                        showSuccessDialog = true
                                     } else {
                                         errorMessage = res.body()?.message ?: "Gagal submit pemakaian material"
                                     }
                                 } catch (e: Exception) {
-                                    errorMessage = "Koneksi backend: ${e.localizedMessage}"
+                                    errorMessage = ApiErrorMessage.fromThrowable(e, "Gagal mengirim pemakaian material.")
                                 } finally {
                                     isLoading = false
                                 }
@@ -440,7 +475,7 @@ fun Tug9Screen(
                             .fillMaxWidth()
                             .height(48.dp),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PlnDeepCyan),
+                        colors = ButtonDefaults.buttonColors(containerColor = TugUiBlue),
                         enabled = !isLoading && isFormComplete
                     ) {
                         if (isLoading) {
@@ -457,7 +492,7 @@ fun Tug9Screen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .background(if (isDarkMode) PlnDarkBackground else PlnGraySurface)
+                .background(TugPageBackground())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -499,10 +534,17 @@ fun Tug9Screen(
             // CARD 1: INFORMASI HEADER PEMAKAIAN (TUG 9)
             // ==========================================
             item {
+                TugHeroCard(
+                    title = "Pemakaian Material",
+                    subtitle = "TUG 9 • Catat pengeluaran barang",
+                    icon = Icons.Default.Bolt
+                )
+            }
+            item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(14.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -514,7 +556,7 @@ fun Tug9Screen(
                             "1. Informasi Header Pemakaian (TUG 9)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = PlnDeepCyan
+                            color = TugUiBlue
                         )
 
                         // 1. Pilihan Mode
@@ -530,7 +572,7 @@ fun Tug9Screen(
                                     onClick = { selectedMode = mode },
                                     label = { Text(mode, fontSize = 10.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = PlnDeepCyan,
+                                        selectedContainerColor = TugUiBlue,
                                         selectedLabelColor = Color.White
                                     )
                                 )
@@ -604,7 +646,9 @@ fun Tug9Screen(
                             "Ambil Dari TUG 5" -> {
                                 ExposedDropdownMenuBox(
                                     expanded = expandedUlpTug5,
-                                    onExpandedChange = { expandedUlpTug5 = !expandedUlpTug5 }
+                                    onExpandedChange = {
+                                        if (realUnits.isNotEmpty()) expandedUlpTug5 = !expandedUlpTug5
+                                    }
                                 ) {
                                     OutlinedTextField(
                                         value = selectedUlpTug5?.unitName ?: "",
@@ -665,7 +709,7 @@ fun Tug9Screen(
                                                 text = {
                                                     Column {
                                                         Text(c.contractNumber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                                        c.contractDate?.let { Text("Tanggal: $it", fontSize = 10.sp, color = PlnTextMuted) }
+                                                        c.contractDate?.let { Text("Tanggal: $it", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                                     }
                                                 },
                                                 onClick = {
@@ -679,10 +723,35 @@ fun Tug9Screen(
                             }
                         }
 
+                        if (isLoadingUnits || unitLoadError != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isLoadingUnits) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
+                                Text(
+                                    text = if (isLoadingUnits) "Memuat unit operasional..." else unitLoadError.orEmpty(),
+                                    modifier = Modifier.weight(1f),
+                                    color = if (isLoadingUnits) mutedColor else MaterialTheme.colorScheme.error,
+                                    fontSize = 11.sp
+                                )
+                                if (!isLoadingUnits) {
+                                    TextButton(onClick = { coroutineScope.launch { refreshOperationalUnits() } }) {
+                                        Text("Coba lagi")
+                                    }
+                                }
+                            }
+                        }
+
                         // 5. Ke Unit (Pilih Unit Tujuan / Gudang)
                         ExposedDropdownMenuBox(
                             expanded = expandedKeUnit,
-                            onExpandedChange = { expandedKeUnit = !expandedKeUnit }
+                            onExpandedChange = {
+                                if (realUnits.isNotEmpty()) expandedKeUnit = !expandedKeUnit
+                            }
                         ) {
                             OutlinedTextField(
                                 value = selectedKeUnit?.unitName ?: "",
@@ -864,8 +933,8 @@ fun Tug9Screen(
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(14.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -877,7 +946,7 @@ fun Tug9Screen(
                             "2. Input Item / Material Keluar",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = PlnDeepCyan
+                            color = TugUiBlue
                         )
 
                         // 1. Scan QR dengan Memilih Jenis Barang (Dropdown Kategori)
@@ -969,7 +1038,7 @@ fun Tug9Screen(
                                             Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
                                         }
                                     } else {
-                                        Icon(Icons.Default.Search, contentDescription = "Search", tint = PlnTextMuted)
+                                        Icon(Icons.Default.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 },
                                 shape = RoundedCornerShape(10.dp),
@@ -989,7 +1058,7 @@ fun Tug9Screen(
                                             Column(modifier = Modifier.fillMaxWidth()) {
                                                 Text(item.itemCode, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = PlnVibrantCyan)
                                                 Text(item.name, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                                                Text("Stok: ${(item.totalStock ?: 0.0).toInt()} ${item.unitOfMeasure}", fontSize = 9.sp, color = PlnTextMuted)
+                                                Text("Stok: ${(item.totalStock ?: 0.0).toInt()} ${item.unitOfMeasure}", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
                                         },
                                         onClick = {
@@ -998,7 +1067,7 @@ fun Tug9Screen(
                                             expandedBarangDropdown = false
                                         }
                                     )
-                                    HorizontalDivider(thickness = 0.5.dp, color = PlnGrayBorder.copy(alpha = 0.5f))
+                                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                                 }
                             }
                         }
@@ -1016,7 +1085,7 @@ fun Tug9Screen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("3. Stok Tersedia:", fontSize = 10.sp, color = PlnDeepCyan, fontWeight = FontWeight.Bold)
+                                        Text("3. Stok Tersedia:", fontSize = 10.sp, color = TugUiBlue, fontWeight = FontWeight.Bold)
                                         Text("${item.itemCode} - ${item.name}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                         Text("Sisa Stok Gudang: ${stokTersedia} ${item.unitOfMeasure}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (stokTersedia > 0) StatusGreenText else StatusRedText)
                                     }
@@ -1081,7 +1150,7 @@ fun Tug9Screen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PlnIceBlue, contentColor = PlnDeepCyan)
+                            colors = ButtonDefaults.buttonColors(containerColor = PlnIceBlue, contentColor = TugUiBlue)
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -1108,7 +1177,7 @@ fun Tug9Screen(
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         shape = RoundedCornerShape(12.dp),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                     ) {
                         Column(
                             modifier = Modifier
@@ -1138,9 +1207,9 @@ fun Tug9Screen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Qty Keluar: ${item.quantity.toInt()} ${item.uom}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PlnDeepCyan)
+                                Text("Qty Keluar: ${item.quantity.toInt()} ${item.uom}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TugUiBlue)
                                 if (item.remarks.isNotBlank()) {
-                                    Text("Ket: ${item.remarks}", fontSize = 10.sp, color = PlnTextMuted)
+                                    Text("Ket: ${item.remarks}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -1148,5 +1217,29 @@ fun Tug9Screen(
                 }
             }
         }
+    }
+
+    if (showSuccessDialog) {
+        TransactionSuccessDialog(
+            title = "Pemakaian Berhasil Disimpan!",
+            message = "Draft dokumen TUG 9 telah berhasil terkirim dan tersimpan di sistem. Dokumen menunggu verifikasi dan persetujuan.",
+            onDismiss = {
+                showSuccessDialog = false
+                onNavigateBack()
+            },
+            onPrimaryAction = {
+                showSuccessDialog = false
+                onNavigateBack()
+            },
+            primaryButtonText = "Kembali ke Beranda",
+            secondaryButtonText = "Buat TUG 9 Baru",
+            onSecondaryAction = {
+                showSuccessDialog = false
+                itemsList.clear()
+                inputPenerima = ""
+                dasarManualText = ""
+                successMessage = null
+            }
+        )
     }
 }

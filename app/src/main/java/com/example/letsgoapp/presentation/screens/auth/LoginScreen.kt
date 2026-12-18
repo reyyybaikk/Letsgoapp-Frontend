@@ -1,52 +1,125 @@
 package com.example.letsgoapp.presentation.screens.auth
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.letsgoapp.R
 import com.example.letsgoapp.core.network.ApiClient
-import com.example.letsgoapp.data.remote.dto.ChangePasswordRequest
+import com.example.letsgoapp.core.network.ApiErrorMessage
+import com.example.letsgoapp.core.session.SessionStore
 import com.example.letsgoapp.data.remote.dto.LoginRequest
-import com.example.letsgoapp.data.remote.dto.UserDto
 import com.example.letsgoapp.ui.theme.*
 import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
-    onLoginSuccess: (roleKey: String, fullName: String, warehouseId: String?, warehouseName: String) -> Unit
+    onLoginSuccess: (
+        roleKey: String,
+        fullName: String,
+        warehouseId: String?,
+        warehouseName: String,
+        globalWarehouseVisibility: Boolean
+    ) -> Unit
 ) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var pendingUser by remember { mutableStateOf<UserDto?>(null) }
-    var temporaryPassword by remember { mutableStateOf<String?>(null) }
-    var newPassword by remember { mutableStateOf("") }
-    var confirmNewPassword by remember { mutableStateOf("") }
-    var passwordChangeError by remember { mutableStateOf<String?>(null) }
-    var isChangingPassword by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+    val focusManager = LocalFocusManager.current
+    val isDarkMode = LocalIsDarkMode.current
+
+    val doLogin = {
+        if (username.isBlank() || password.isBlank()) {
+            errorMessage = "Username dan Kata Sandi wajib diisi"
+        } else {
+            isLoading = true
+            errorMessage = null
+            SessionStore.clear()
+            coroutineScope.launch {
+                try {
+                    val res = ApiClient.apiService.login(LoginRequest(username.trim(), password))
+                    if (res.isSuccessful && res.body()?.success == true) {
+                        val response = res.body()
+                        val token = response?.token
+                        val user = response?.user
+                        if (token.isNullOrBlank() || user == null || user.role.isBlank()) {
+                            errorMessage = "Respons login server tidak lengkap."
+                        } else {
+                            SessionStore.saveSession(
+                                token = token,
+                                session = SessionStore.UserSession(
+                                    role = user.role,
+                                    fullName = user.fullName,
+                                    warehouseId = user.warehouse?.id,
+                                    warehouseName = user.warehouse?.name
+                                        ?.takeIf(String::isNotBlank)
+                                        ?: "Semua Unit",
+                                    globalWarehouseVisibility = user.globalWarehouseVisibility
+                                )
+                            )
+                            onLoginSuccess(
+                                user.role,
+                                user.fullName,
+                                user.warehouse?.id,
+                                user.warehouse?.name ?: "Semua Unit",
+                                user.globalWarehouseVisibility
+                            )
+                        }
+                    } else {
+                        errorMessage = res.body()?.message?.takeIf(String::isNotBlank)
+                            ?: ApiErrorMessage.fromHttpResponse(
+                                res.code(),
+                                res.errorBody()?.string(),
+                                "Gagal masuk, periksa Username dan Sandi Anda"
+                            )
+                    }
+                } catch (e: Exception) {
+                    errorMessage = ApiErrorMessage.fromThrowable(
+                        e,
+                        "Gagal masuk. Periksa koneksi lalu coba lagi."
+                    )
+                } finally {
+                    isLoading = false
+                }
+            }
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background
@@ -61,272 +134,310 @@ fun LoginScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(scrollState)
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // 1. BRAND HEADER SECTION
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(top = 28.dp, bottom = 24.dp)
+                // ── 1. TOP BAR LOGO: DANANTARA (KIRI) & PLN SERVICES (KANAN) ──
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
+                    // Logo Danantara Indonesia (Kiri Atas)
+                    Surface(
                         modifier = Modifier
-                            .size(72.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(PlnDeepCyan),
-                        contentAlignment = Alignment.Center
+                            .shadow(elevation = 2.dp, shape = RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp)),
+                        color = Color.White
                     ) {
-                        Text(text = "⚡", fontSize = 36.sp)
+                        Image(
+                            painter = painterResource(id = R.drawable.danantara_logo),
+                            contentDescription = "Logo Danantara Indonesia",
+                            modifier = Modifier
+                                .height(40.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentScale = ContentScale.Fit
+                        )
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    // Logo PLN Services (Kanan Atas)
+                    Surface(
+                        modifier = Modifier
+                            .shadow(elevation = 2.dp, shape = RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp)),
+                        color = Color.White
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.pln_services_logo),
+                            contentDescription = "Logo PLN Services",
+                            modifier = Modifier
+                                .height(40.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                }
+
+                // ── 2. HERO BRANDING SECTION ──
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                ) {
                     Text(
                         text = "LETS GO",
                         fontSize = 28.sp,
                         fontWeight = FontWeight.Black,
-                        color = PlnDeepCyan,
-                        letterSpacing = 1.sp
+                        color = if (isDarkMode) PlnVibrantCyan else PlnDeepCyan,
+                        letterSpacing = 2.sp
                     )
                     Text(
-                        text = "Sistem Monitoring Logistik • UPKAL 2",
+                        text = "Logistics Enterprise Tracking System",
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDarkMode) PlnDarkTextPrimary else PlnTextDark
                     )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isDarkMode) PlnDarkCard else PlnIceBlue
+                    ) {
+                        Text(
+                            text = "PT PLN Services Kalimantan 2",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDarkMode) PlnVibrantCyan else PlnDeepCyan,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
                 }
 
-                // 2. FORM SECTION (HANYA USERNAME & PASSWORD)
-                Column(
+                // ── 3. CARD FORM LOGIN ELEGAN ──
+                Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .shadow(elevation = 4.dp, shape = RoundedCornerShape(18.dp)),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    shape = RoundedCornerShape(18.dp)
                 ) {
-                    // Username Field
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it },
-                        label = { Text("Username / NIK", fontSize = 12.sp) },
-                        placeholder = { Text("Contoh: admin, pic_bjm, yantek_bjm", fontSize = 12.sp) },
-                        leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = PlnDeepCyan) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PlnVibrantCyan,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                        )
-                    )
-
-                    // Password Field
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text("Kata Sandi", fontSize = 12.sp) },
-                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = PlnDeepCyan) },
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = null,
-                                    tint = PlnTextMuted
-                                )
-                            }
-                        },
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PlnVibrantCyan,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                        )
-                    )
-
-                    // Role Detection Note Card
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = PlnIceBlue),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("🔐", fontSize = 14.sp)
+                        Column {
                             Text(
-                                text = "Hak akses & unit penugasan otomatis terdeteksi dari akun terdaftar.",
-                                fontSize = 11.sp,
-                                color = PlnDeepCyan,
-                                fontWeight = FontWeight.Medium
+                                text = "Masuk ke Sistem",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDarkMode) PlnDarkTextPrimary else PlnTextDark
+                            )
+                            Text(
+                                text = "Gunakan username dan kata sandi Anda",
+                                fontSize = 12.sp,
+                                color = if (isDarkMode) PlnDarkTextMuted else PlnTextMuted
                             )
                         }
-                    }
 
-                    // Error Message (jika ada)
-                    errorMessage?.let { msg ->
-                        Text(
-                            text = msg,
-                            color = MaterialTheme.colorScheme.error,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
+                        // Username Field
+                        OutlinedTextField(
+                            value = username,
+                            onValueChange = {
+                                username = it
+                                errorMessage = null
+                            },
+                            label = { Text("Username", fontSize = 12.sp) },
+                            placeholder = { Text("Contoh: admin, akbar.kurnia.octavianto", fontSize = 11.sp) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.Person,
+                                    contentDescription = null,
+                                    tint = if (isDarkMode) PlnVibrantCyan else PlnDeepCyan
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Text,
+                                imeAction = ImeAction.Next
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = PlnVibrantCyan,
+                                unfocusedBorderColor = if (isDarkMode) PlnDarkBorder else PlnGrayBorder
+                            )
                         )
-                    }
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                        // Password Field
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = {
+                                password = it
+                                errorMessage = null
+                            },
+                            label = { Text("Kata Sandi", fontSize = 12.sp) },
+                            placeholder = { Text("Masukkan kata sandi", fontSize = 11.sp) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = if (isDarkMode) PlnVibrantCyan else PlnDeepCyan
+                                )
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = null,
+                                        tint = if (isDarkMode) PlnDarkTextMuted else PlnTextMuted
+                                    )
+                                }
+                            },
+                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    focusManager.clearFocus()
+                                    doLogin()
+                                }
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = PlnVibrantCyan,
+                                unfocusedBorderColor = if (isDarkMode) PlnDarkBorder else PlnGrayBorder
+                            )
+                        )
 
-                    // Tombol Masuk
-                    Button(
-                        onClick = {
-                            if (username.isBlank() || password.isBlank()) {
-                                errorMessage = "Username dan Kata Sandi wajib diisi"
-                                return@Button
+                        // Info Hak Akses / Role Terintegrasi
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isDarkMode) PlnDarkCard else PlnIceBlue,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = if (isDarkMode) PlnVibrantCyan else PlnDeepCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Role dan unit layanan kerja otomatis terdeteksi saat login.",
+                                    fontSize = 11.sp,
+                                    color = if (isDarkMode) PlnDarkTextPrimary else PlnDeepCyan,
+                                    fontWeight = FontWeight.Medium
+                                )
                             }
-                            isLoading = true
-                            errorMessage = null
-                            ApiClient.setAccessToken(null)
-                            coroutineScope.launch {
-                                try {
-                                    val res = ApiClient.apiService.login(LoginRequest(username.trim(), password))
-                                    if (res.isSuccessful && res.body()?.success == true) {
-                                        val response = res.body()
-                                        val token = response?.token
-                                        val user = response?.user
-                                        if (token.isNullOrBlank() || user == null || user.role.isBlank()) {
-                                            errorMessage = "Respons login server tidak lengkap."
-                                        } else if (response?.mustChangePassword == true) {
-                                            ApiClient.setAccessToken(token)
-                                            pendingUser = user
-                                            temporaryPassword = password
-                                            passwordChangeError = null
-                                        } else {
-                                            ApiClient.setAccessToken(token)
-                                            onLoginSuccess(user.role, user.fullName, user.warehouse?.id, user.warehouse?.name ?: "Semua Unit")
-                                        }
-                                    } else {
-                                        errorMessage = res.body()?.message ?: "Gagal masuk, periksa Username dan Sandi Anda"
-                                    }
-                                } catch (e: Exception) {
-                                    errorMessage = "Koneksi ke server gagal: ${e.localizedMessage ?: "Cek server backend"}"
-                                } finally {
-                                    isLoading = false
+                        }
+
+                        // Pesan Error (jika ada)
+                        errorMessage?.let { msg ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = StatusRedBg,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = StatusRedText,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = msg,
+                                        color = StatusRedText,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PlnDeepCyan),
-                        enabled = !isLoading
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp))
-                        } else {
-                            Text("Masuk ke Sistem ➔", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        // Tombol Masuk dengan Desain Modern
+                        Button(
+                            onClick = {
+                                focusManager.clearFocus()
+                                doLogin()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isDarkMode) PlnVibrantCyan else PlnDeepCyan
+                            ),
+                            enabled = !isLoading
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    "Memverifikasi...",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            } else {
+                                Text(
+                                    "Masuk ke Aplikasi  ➔",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
                         }
                     }
                 }
 
-                // 3. FOOTER
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // ── 4. FOOTER APLIKASI RESMI ──
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(bottom = 16.dp)
+                    modifier = Modifier.padding(bottom = 12.dp)
                 ) {
                     Text(
-                        text = "PT PLN (Persero) Unit Pelaksana Kalimantan 2",
+                        text = "PT PLN Services Kalimantan 2",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDarkMode) PlnDarkTextMuted else PlnTextMuted
+                    )
+                    Text(
+                        text = "Versi 2.0.0 Native Edition • Sistem Logistik Terintegrasi",
                         fontSize = 10.sp,
-                        color = PlnTextMuted
+                        color = if (isDarkMode) PlnDarkBorder else Color(0xFF94A3B8),
+                        textAlign = TextAlign.Center
                     )
                 }
             }
-        }
-
-        pendingUser?.let { user ->
-            AlertDialog(
-                onDismissRequest = {},
-                title = { Text("Buat kata sandi baru") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            "Kata sandi sementara hanya untuk aktivasi. Buat kata sandi baru minimal 12 karakter untuk melanjutkan.",
-                            fontSize = 12.sp
-                        )
-                        OutlinedTextField(
-                            value = newPassword,
-                            onValueChange = { newPassword = it.take(256) },
-                            label = { Text("Kata sandi baru") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            enabled = !isChangingPassword,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = confirmNewPassword,
-                            onValueChange = { confirmNewPassword = it.take(256) },
-                            label = { Text("Ulangi kata sandi baru") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            enabled = !isChangingPassword,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        passwordChangeError?.let {
-                            Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-                        }
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        enabled = !isChangingPassword && newPassword.length >= 12 &&
-                            newPassword == confirmNewPassword,
-                        onClick = {
-                            val temporary = temporaryPassword
-                            if (temporary.isNullOrBlank()) {
-                                passwordChangeError = "Sesi aktivasi berakhir. Silakan login kembali."
-                                return@Button
-                            }
-                            isChangingPassword = true
-                            passwordChangeError = null
-                            coroutineScope.launch {
-                                try {
-                                    val response = ApiClient.apiService.changePassword(
-                                        ChangePasswordRequest(temporary, newPassword)
-                                    )
-                                    val freshToken = response.body()?.token
-                                    if (response.isSuccessful && response.body()?.success == true &&
-                                        !freshToken.isNullOrBlank()
-                                    ) {
-                                        ApiClient.setAccessToken(freshToken)
-                                        pendingUser = null
-                                        temporaryPassword = null
-                                        password = ""
-                                        newPassword = ""
-                                        confirmNewPassword = ""
-                                        onLoginSuccess(
-                                            user.role,
-                                            user.fullName,
-                                            user.warehouse?.id,
-                                            user.warehouse?.name ?: "Semua Unit"
-                                        )
-                                    } else {
-                                        passwordChangeError = response.body()?.message
-                                            ?: "Kata sandi belum dapat diperbarui. Silakan coba kembali."
-                                    }
-                                } catch (error: Exception) {
-                                    passwordChangeError = error.localizedMessage
-                                        ?: "Koneksi ke server gagal."
-                                } finally {
-                                    isChangingPassword = false
-                                }
-                            }
-                        }
-                    ) {
-                        Text(if (isChangingPassword) "Menyimpan..." else "Simpan dan lanjutkan")
-                    }
-                }
-            )
         }
     }
 }

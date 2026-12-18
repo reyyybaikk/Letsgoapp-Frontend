@@ -14,6 +14,7 @@ data class CreateTransactionRequest(
     @SerializedName("request_reference") val requestReference: String? = null,
     @SerializedName("work_name") val workName: String? = null,
     @SerializedName("function_name") val functionName: String? = null,
+    @SerializedName("project_category") val projectCategory: String? = null,
     @SerializedName("handed_over_by") val handedOverBy: String? = null,
     @SerializedName("recipient_name") val recipientName: String? = null,
     @SerializedName("inspector_name") val inspectorName: String? = null,
@@ -37,12 +38,16 @@ data class TransactionResponse(
 )
 
 data class TransactionHeaderDto(
-    @SerializedName("id") val id: String,
-    @SerializedName("doc_number") val docNumber: String,
-    @SerializedName("doc_type") val docType: String,
-    @SerializedName("status") val status: String,
-    @SerializedName("created_at") val createdAt: String
-)
+    @SerializedName("id") private val _id: String? = null,
+    @SerializedName("doc_number") val docNumber: String?,
+    @SerializedName("doc_type") private val _docType: String? = null,
+    @SerializedName("status") val status: String?,
+    @SerializedName("created_at") private val _createdAt: String? = null
+) {
+    val id: String get() = _id.orEmpty()
+    val docType: String get() = _docType.orEmpty()
+    val createdAt: String get() = _createdAt.orEmpty()
+}
 
 // Request Stok Opname Audit
 data class SubmitOpnameRequest(
@@ -94,11 +99,15 @@ data class MasterWarehousesResponse(
 )
 
 data class WarehouseItemDto(
-    @SerializedName("id") val id: String,
-    @SerializedName("code") val code: String,
-    @SerializedName("name") val name: String,
+    @SerializedName("id") private val _id: String? = null,
+    @SerializedName("code") private val _code: String? = null,
+    @SerializedName("name") private val _name: String? = null,
     @SerializedName("type") val type: String? = null
-)
+) {
+    val id: String get() = _id.orEmpty()
+    val code: String get() = _code.orEmpty()
+    val name: String get() = _name.orEmpty()
+}
 
 data class MasterContractsResponse(
     @SerializedName("success") val success: Boolean,
@@ -106,11 +115,44 @@ data class MasterContractsResponse(
 )
 
 data class ContractItemDto(
-    @SerializedName("id") val id: String,
-    @SerializedName("contract_number") val contractNumber: String,
-    @SerializedName("contract_type") val contractType: String,
-    @SerializedName("contract_date") val contractDate: String? = null
+    @SerializedName("id") private val _id: String? = null,
+    @SerializedName("contract_number") private val _contractNumber: String? = null,
+    @SerializedName("contract_type") private val _contractType: String? = null,
+    @SerializedName("contract_date") val contractDate: String? = null,
+    @SerializedName("vendor_id") val vendorId: String? = null,
+    @SerializedName("division") val division: String? = null,
+    @SerializedName("job_description") val jobDescription: String? = null,
+    @SerializedName("for_requirement") val forRequirement: String? = null,
+    @SerializedName("contract_category") val contractCategory: String? = null,
+    @SerializedName("vendors") val vendor: VendorNameDto? = null
+) {
+    val id: String get() = _id.orEmpty()
+    val contractNumber: String get() = _contractNumber.orEmpty()
+    val contractType: String get() = _contractType.orEmpty()
+}
+
+data class MasterContractItemsResponse(
+    @SerializedName("success") val success: Boolean,
+    @SerializedName("message") val message: String? = null,
+    @SerializedName("items") val items: List<ContractMaterialDto> = emptyList()
 )
+
+data class ContractMaterialDto(
+    @SerializedName("id") private val _id: String? = null,
+    @SerializedName("item_id") private val _itemId: String? = null,
+    @SerializedName("item_code") private val _itemCode: String? = null,
+    @SerializedName("name") private val _name: String? = null,
+    @SerializedName("unit_of_measure") private val _unitOfMeasure: String? = null,
+    @SerializedName("quantity") val quantity: Double = 0.0,
+    @SerializedName("unit_price") val unitPrice: Double = 0.0,
+    @SerializedName("total_amount") val totalAmount: Double = 0.0
+) {
+    val id: String get() = _id.orEmpty()
+    val itemId: String? get() = _itemId
+    val itemCode: String get() = _itemCode.orEmpty()
+    val name: String get() = _name.orEmpty()
+    val unitOfMeasure: String get() = _unitOfMeasure.orEmpty()
+}
 
 data class MasterOfficersResponse(
     @SerializedName("success") val success: Boolean,
@@ -118,11 +160,14 @@ data class MasterOfficersResponse(
 )
 
 data class OfficerItemDto(
-    @SerializedName("id") val id: String,
-    @SerializedName("officer_name") val officerName: String,
+    @SerializedName("id") private val _id: String? = null,
+    @SerializedName("officer_name") private val _officerName: String? = null,
     @SerializedName("role_title") val roleTitle: String? = null,
     @SerializedName("position_type") val positionType: String? = null
-)
+) {
+    val id: String get() = _id.orEmpty()
+    val officerName: String get() = _officerName.orEmpty()
+}
 
 data class MasterCategoriesResponse(
     @SerializedName("success") val success: Boolean,
@@ -131,8 +176,10 @@ data class MasterCategoriesResponse(
 
 data class CategoryItemDto(
     @SerializedName("id") val id: Int,
-    @SerializedName("name") val name: String
-)
+    @SerializedName("name") private val _name: String? = null
+) {
+    val name: String get() = _name.orEmpty()
+}
 
 data class MasterFunctionsWorksResponse(
     @SerializedName("success") val success: Boolean,
@@ -142,6 +189,7 @@ data class MasterFunctionsWorksResponse(
 
 data class MasterUnitsResponse(
     @SerializedName("success") val success: Boolean,
+    @SerializedName("message") val message: String? = null,
     @SerializedName("units") val units: List<UnitItemDto> = emptyList()
 )
 
@@ -151,40 +199,54 @@ data class MasterVendorsResponse(
 )
 
 data class VendorItemDto(
-    @SerializedName("id") val id: String,
-    @SerializedName("name") val name: String,
+    @SerializedName("id") private val _id: String? = null,
+    @SerializedName("name") private val _name: String? = null,
     @SerializedName("address") val address: String? = null,
     @SerializedName("phone") val phone: String? = null
-)
+) {
+    val id: String get() = _id.orEmpty()
+    val name: String get() = _name.orEmpty()
+}
 
 
 data class UnitItemDto(
-    @SerializedName("id") val id: String,
-    @SerializedName("unit_name") val unitName: String,
+    @SerializedName("id") private val _id: String? = null,
+    @SerializedName("unit_name") private val _unitName: String? = null,
     @SerializedName("job_type") val jobType: String? = null,
     @SerializedName("function_name") val functionName: String? = null
-)
+) {
+    val id: String get() = _id.orEmpty()
+    val unitName: String get() = _unitName.orEmpty()
+}
 
 // DTO untuk Dashboard Monitoring Analytics
 data class MonthlyUsageDto(
-    @SerializedName("month") val month: Int,
-    @SerializedName("label") val label: String,
-    @SerializedName("count") val count: Int,
-    @SerializedName("qty") val qty: Double
-)
+    @SerializedName("month") val month: Int = 0,
+    @SerializedName("label") private val _label: String? = null,
+    @SerializedName("count") val count: Int = 0,
+    @SerializedName("qty") val qty: Double = 0.0
+) {
+    val label: String get() = _label.orEmpty()
+}
 
 data class UsageByFunctionDto(
-    @SerializedName("function_name") val functionName: String,
-    @SerializedName("percentage") val percentage: Double,
-    @SerializedName("total_qty") val totalQty: Double
-)
+    @SerializedName("function_name") private val _functionName: String? = null,
+    @SerializedName("percentage") val percentage: Double = 0.0,
+    @SerializedName("total_qty") val totalQty: Double = 0.0
+) {
+    val functionName: String get() = _functionName.orEmpty()
+}
 
 data class FastMovingItemDto(
-    @SerializedName("item_code") val itemCode: String,
-    @SerializedName("name") val name: String,
-    @SerializedName("total_qty") val totalQty: Double,
-    @SerializedName("uom") val uom: String
-)
+    @SerializedName("item_code") private val _itemCode: String? = null,
+    @SerializedName("name") private val _name: String? = null,
+    @SerializedName("total_qty") val totalQty: Double = 0.0,
+    @SerializedName("uom") private val _uom: String? = null
+) {
+    val itemCode: String get() = _itemCode.orEmpty()
+    val name: String get() = _name.orEmpty()
+    val uom: String get() = _uom.orEmpty()
+}
 
 data class MonitoringSummaryDto(
     @SerializedName("total_items") val totalItems: Int = 0,

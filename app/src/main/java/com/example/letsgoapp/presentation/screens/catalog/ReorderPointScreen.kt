@@ -1,10 +1,6 @@
 package com.example.letsgoapp.presentation.screens.catalog
 
-import android.content.ContentValues
 import android.content.Context
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -25,15 +21,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.network.ApiErrorMessage
+import com.example.letsgoapp.core.storage.DownloadFileWriter
 import com.example.letsgoapp.data.remote.dto.WarehouseItemDto
 import com.example.letsgoapp.data.remote.dto.ReorderPointItemDto
 import com.example.letsgoapp.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
-import java.io.InputStream
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -55,7 +50,9 @@ fun ReorderPointScreen(
     var isExporting by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    val localeID = remember { Locale("in", "ID") }
+    // "in"/"ID" adalah alias lama; forLanguageTag menghasilkan Locale id-ID yang sama
+    // sehingga pemisah ribuan (titik) dan simbol mata uang tidak berubah.
+    val localeID = remember { Locale.forLanguageTag("id-ID") }
     val rupiahFormatter = remember { NumberFormat.getCurrencyInstance(localeID).apply { maximumFractionDigits = 0 } }
 
     fun loadRopData(whId: String? = selectedWarehouse?.id, query: String = searchQuery) {
@@ -70,36 +67,41 @@ fun ReorderPointScreen(
                 if (res.isSuccessful && res.body()?.success == true) {
                     ropList = res.body()?.data ?: emptyList()
                 } else {
-                    errorMessage = "Gagal memuat rencana pengadaan"
+                    errorMessage = ApiErrorMessage.fromHttpResponse(
+                        res.code(),
+                        res.errorBody()?.string(),
+                        "Gagal memuat rencana pengadaan."
+                    )
                 }
             } catch (e: Exception) {
-                errorMessage = "Koneksi bermasalah: ${e.localizedMessage}"
+                errorMessage = ApiErrorMessage.fromThrowable(e, "Gagal memuat rencana pengadaan.")
             } finally {
                 isLoading = false
             }
         }
     }
-
     // Load Master Warehouse saat pertama buka
     LaunchedEffect(Unit) {
-        coroutineScope.launch {
-            try {
-                val whRes = ApiClient.apiService.getWarehouses()
-                if (whRes.isSuccessful && whRes.body()?.success == true) {
-                    val list = whRes.body()?.warehouses ?: emptyList()
-                    warehouses = list
-                    if (list.isNotEmpty()) {
-                        selectedWarehouse = list.first()
-                        loadRopData(whId = list.first().id)
-                    } else {
-                        loadRopData()
-                    }
+        try {
+            val whRes = ApiClient.apiService.getWarehouses()
+            if (whRes.isSuccessful && whRes.body()?.success == true) {
+                val list = whRes.body()?.warehouses ?: emptyList()
+                warehouses = list
+                if (list.isNotEmpty()) {
+                    selectedWarehouse = list.first()
+                    loadRopData(whId = list.first().id)
                 } else {
                     loadRopData()
                 }
-            } catch (e: Exception) {
-                loadRopData()
+            } else {
+                errorMessage = ApiErrorMessage.fromHttpResponse(
+                    whRes.code(),
+                    whRes.errorBody()?.string(),
+                    "Daftar gudang belum dapat dimuat."
+                )
             }
+        } catch (error: Exception) {
+            errorMessage = ApiErrorMessage.fromThrowable(error, "Daftar gudang belum dapat dimuat.")
         }
     }
 
@@ -114,19 +116,27 @@ fun ReorderPointScreen(
                 if (res.isSuccessful && res.body() != null) {
                     val body = res.body()!!
                     val filename = "Rencana_Pengadaan_${selectedWarehouse?.name?.replace(" ", "_") ?: "Semua"}_${System.currentTimeMillis()}.xlsx"
-                    val saved = withContext(Dispatchers.IO) {
-                        saveFileToDownloads(context, body.byteStream(), filename)
+                    withContext(Dispatchers.IO) {
+                        DownloadFileWriter.saveXlsxToDownloads(context, body.byteStream(), filename)
                     }
-                    if (saved) {
-                        Toast.makeText(context, "Export Berhasil! Disimpan di folder Download:\n$filename", Toast.LENGTH_LONG).show()
-                    } else {
-                        Toast.makeText(context, "Gagal menyimpan file Excel", Toast.LENGTH_SHORT).show()
-                    }
+                    Toast.makeText(context, "Export Berhasil! Disimpan di folder Download:\n$filename", Toast.LENGTH_LONG).show()
                 } else {
-                    Toast.makeText(context, "Gagal mengunduh file Excel dari server", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        ApiErrorMessage.fromHttpResponse(
+                            res.code(),
+                            res.errorBody()?.string(),
+                            "Gagal mengunduh file Excel dari server."
+                        ),
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             } catch (e: Exception) {
-                Toast.makeText(context, "Terjadi kesalahan: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    ApiErrorMessage.fromThrowable(e, "Gagal mengunduh atau menyimpan berkas Excel."),
+                    Toast.LENGTH_LONG
+                ).show()
             } finally {
                 isExporting = false
             }
@@ -240,7 +250,7 @@ fun ReorderPointScreen(
                         ) {
                             warehouses.forEach { wh ->
                                 DropdownMenuItem(
-                                    text = { Text(wh.name, fontSize = 13.sp) },
+                                    text = { Text(wh.name.orEmpty(), fontSize = 13.sp) },
                                     onClick = {
                                         selectedWarehouse = wh
                                         isWarehouseExpanded = false
@@ -277,7 +287,7 @@ fun ReorderPointScreen(
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = PlnVibrantCyan,
-                            unfocusedBorderColor = PlnGrayBorder
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
                         )
                     )
 
@@ -291,7 +301,7 @@ fun ReorderPointScreen(
                             text = "Menampilkan ${ropList.size} Material",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = PlnTextMuted
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
                         Button(
@@ -360,7 +370,7 @@ fun ReorderPointScreen(
                 }
             } else if (ropList.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(text = "Tidak ada data rencana pengadaan ditemukan.", color = PlnTextMuted, fontSize = 13.sp)
+                    Text(text = "Tidak ada data rencana pengadaan ditemukan.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                 }
             } else {
                 LazyColumn(
@@ -461,7 +471,7 @@ fun RopItemCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text(text = "PENGAJUAN", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = PlnTextMuted)
+                    Text(text = "PENGAJUAN", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
                         text = "${formatNumber(item.pengajuan)} ${item.unitOfMeasure}",
                         fontSize = 13.sp,
@@ -471,7 +481,7 @@ fun RopItemCard(
                 }
 
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(text = "RP. PENGAJUAN", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = PlnTextMuted)
+                    Text(text = "RP. PENGAJUAN", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
                         text = rupiahFormatter.format(item.rpPengajuan),
                         fontSize = 13.sp,
@@ -487,7 +497,7 @@ fun RopItemCard(
 @Composable
 fun MetricColumn(title: String, value: String) {
     Column {
-        Text(text = title, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = PlnTextMuted)
+        Text(text = title, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(text = value, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
     }
 }
@@ -497,32 +507,5 @@ fun formatNumber(value: Double): String {
         String.format(Locale.US, "%,d", value.toLong())
     } else {
         String.format(Locale.US, "%,.2f", value)
-    }
-}
-
-private fun saveFileToDownloads(context: Context, inputStream: InputStream, filename: String): Boolean {
-    return try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val contentValues = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
-                put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-            }
-            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues) ?: return false
-            context.contentResolver.openOutputStream(uri)?.use { outputStream ->
-                inputStream.copyTo(outputStream)
-            }
-            true
-        } else {
-            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val file = File(downloadsDir, filename)
-            FileOutputStream(file).use { outputStream ->
-                inputStream.copyTo(outputStream)
-            }
-            true
-        }
-    } catch (e: Exception) {
-        e.printStackTrace()
-        false
     }
 }

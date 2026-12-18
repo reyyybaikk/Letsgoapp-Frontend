@@ -1,20 +1,24 @@
 package com.example.letsgoapp.presentation.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.letsgoapp.ui.theme.*
@@ -33,9 +37,14 @@ fun AppBottomNavBar(
     onNavigate: (String) -> Unit
 ) {
     Surface(
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 8.dp,
-        modifier = Modifier.fillMaxWidth()
+        shadowElevation = 10.dp,
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 10.dp, vertical = 7.dp)
     ) {
         Row(
             modifier = Modifier
@@ -62,17 +71,15 @@ fun AppBottomNavBar(
 
             // 3. Center Scan Button (Inline compact, tidak offset terpotong)
             Box(
-                modifier = Modifier
-                    .weight(1f),
+                modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(PlnVibrantCyan)
-                        .clickable { onNavigate(BottomNavItem.Scan.route) },
-                    contentAlignment = Alignment.Center
+                Surface(
+                    onClick = { onNavigate(BottomNavItem.Scan.route) },
+                    modifier = Modifier.size(48.dp),
+                    shape = CircleShape,
+                    color = PlnVibrantCyan,
+                    shadowElevation = 5.dp
                 ) {
                     Icon(
                         imageVector = Icons.Default.QrCodeScanner,
@@ -111,10 +118,18 @@ private fun BottomNavTab(
 ) {
     val activeColor = MaterialTheme.colorScheme.primary
     val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val iconColor by animateColorAsState(
+        targetValue = if (isSelected) activeColor else inactiveColor,
+        label = "bottom-nav-icon"
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (isSelected) activeColor else inactiveColor,
+        label = "bottom-nav-label"
+    )
 
     Column(
         modifier = modifier
-            .clickable { onClick() }
+            .clickable(role = Role.Tab, onClick = onClick)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -122,8 +137,12 @@ private fun BottomNavTab(
         Icon(
             imageVector = item.icon,
             contentDescription = item.title,
-            tint = if (isSelected) activeColor else inactiveColor,
-            modifier = Modifier.size(22.dp)
+            tint = iconColor,
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (isSelected) activeColor.copy(alpha = 0.12f) else Color.Transparent)
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+                .size(22.dp)
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
@@ -131,7 +150,7 @@ private fun BottomNavTab(
             fontSize = 10.sp,
             maxLines = 1,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            color = if (isSelected) activeColor else inactiveColor
+            color = labelColor
         )
     }
 }

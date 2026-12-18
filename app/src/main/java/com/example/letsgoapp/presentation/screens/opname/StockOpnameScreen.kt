@@ -6,7 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.network.ApiErrorMessage
 import com.example.letsgoapp.data.remote.dto.OpnameItemRequest
 import com.example.letsgoapp.data.remote.dto.SubmitOpnameRequest
 import com.example.letsgoapp.data.remote.dto.WarehouseItemDto
@@ -43,7 +44,7 @@ fun StockOpnameScreen(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val isGlobalRole = userRole.equals("admin", ignoreCase = true) ||
-        userRole.equals("manager", ignoreCase = true)
+        (userRole.equals("manager", ignoreCase = true) && userWarehouseId.isNullOrBlank())
     var selectedWarehouseId by remember { mutableStateOf<String?>(null) }
     var selectedWarehouseName by remember { mutableStateOf<String?>(null) }
     var warehouses by remember { mutableStateOf<List<WarehouseItemDto>>(emptyList()) }
@@ -93,7 +94,7 @@ fun StockOpnameScreen(
             auditItems.addAll(loadedItems)
             if (auditItems.isEmpty()) errorMessage = "Tidak ada item persediaan pada gudang ini."
         } catch (error: Exception) {
-            errorMessage = error.localizedMessage ?: "Gagal memuat stok gudang."
+            errorMessage = ApiErrorMessage.fromThrowable(error, "Gagal memuat stok gudang.")
         } finally {
             isLoading = false
         }
@@ -109,7 +110,7 @@ fun StockOpnameScreen(
                     errorMessage = "Daftar gudang belum dapat dimuat."
                 }
             } catch (error: Exception) {
-                errorMessage = error.localizedMessage ?: "Daftar gudang belum dapat dimuat."
+                errorMessage = ApiErrorMessage.fromThrowable(error, "Daftar gudang belum dapat dimuat.")
             }
         } else if (!userWarehouseId.isNullOrBlank()) {
             selectedWarehouseId = userWarehouseId
@@ -126,7 +127,7 @@ fun StockOpnameScreen(
                 title = { Text("Stok Opname Fisik", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -171,7 +172,7 @@ fun StockOpnameScreen(
                                         errorMessage = response.body()?.message ?: "Gagal mengirim laporan opname."
                                     }
                                 } catch (error: Exception) {
-                                    errorMessage = error.localizedMessage ?: "Gagal mengirim laporan opname."
+                                    errorMessage = ApiErrorMessage.fromThrowable(error, "Gagal mengirim laporan opname.")
                                 } finally {
                                     isLoading = false
                                 }
@@ -198,7 +199,7 @@ fun StockOpnameScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .background(PlnGraySurface)
+                .background(MaterialTheme.colorScheme.background)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -241,13 +242,13 @@ fun StockOpnameScreen(
                                     ) {
                                         warehouses.forEach { warehouse ->
                                             DropdownMenuItem(
-                                                text = { Text(warehouse.name) },
+                                                text = { Text(warehouse.name.orEmpty()) },
                                                 onClick = {
-                                                    selectedWarehouseId = warehouse.id
-                                                    selectedWarehouseName = warehouse.name
+                                                    selectedWarehouseId = warehouse.id.orEmpty()
+                                                    selectedWarehouseName = warehouse.name.orEmpty()
                                                     warehouseMenuExpanded = false
                                                     successMessage = null
-                                                    coroutineScope.launch { loadInventory(warehouse.id) }
+                                                    coroutineScope.launch { loadInventory(warehouse.id.orEmpty()) }
                                                 }
                                             )
                                         }

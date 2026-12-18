@@ -9,16 +9,19 @@ data class TransactionListResponse(
 )
 
 data class TransactionItemDto(
-    @SerializedName("id") val id: String,
+    @SerializedName("id") private val _id: String? = null,
     @SerializedName("doc_number") val docNumber: String?,
-    @SerializedName("doc_type") val docType: String,
+    @SerializedName("doc_type") private val _docType: String? = null,
     @SerializedName("transaction_date") val transactionDate: String?,
-    @SerializedName("status") val status: String,
+    @SerializedName("status") val status: String?,
     @SerializedName("recipient_name") val recipientName: String?,
+    @SerializedName("recipient_signer_snapshot") val recipientSignerSnapshot: RecipientSignerSnapshotDto? = null,
     @SerializedName("inspector_name") val inspectorName: String?,
     @SerializedName("work_name") val workName: String?,
     @SerializedName("photo_item_url") val photoItemUrl: String?,
     @SerializedName("photo_delivery_order_url") val photoDeliveryOrderUrl: String?,
+    @SerializedName("wa_notification_status") val waNotificationStatus: String? = null,
+    @SerializedName("wa_last_sent_at") val waLastSentAt: String? = null,
     @SerializedName("sig_inspector_url") val inspectorSignatureUrl: String?,
     @SerializedName("sig_recipient_url") val recipientSignatureUrl: String?,
     @SerializedName("sig_inspector_signed_url") val inspectorSignatureSignedUrl: String?,
@@ -29,7 +32,10 @@ data class TransactionItemDto(
     @SerializedName("vendors") val vendors: VendorNameDto?,
     @SerializedName("source_warehouse") val sourceWarehouse: WarehouseNameDto?,
     @SerializedName("target_warehouse") val targetWarehouse: WarehouseNameDto?
-)
+) {
+    val id: String get() = _id.orEmpty()
+    val docType: String get() = _docType.orEmpty()
+}
 
 data class TransactionPaginationDto(
     @SerializedName("page") val page: Int,
@@ -44,18 +50,28 @@ data class TransactionDetailResponse(
 )
 
 data class TransactionDetailDto(
-    @SerializedName("id") val id: String,
+    @SerializedName("id") private val _id: String? = null,
     @SerializedName("doc_number") val docNumber: String?,
-    @SerializedName("doc_type") val docType: String,
+    @SerializedName("doc_type") private val _docType: String? = null,
     @SerializedName("transaction_date") val transactionDate: String?,
-    @SerializedName("status") val status: String,
+    @SerializedName("status") val status: String?,
     @SerializedName("correction_stage") val correctionStage: String?,
     @SerializedName("correction_resume_status") val correctionResumeStatus: String?,
     @SerializedName("tug9_workflow_version") val tug9WorkflowVersion: Int? = null,
     @SerializedName("tug9_workflow_stage") val tug9WorkflowStage: String? = null,
+    @SerializedName("tug10_workflow_version") val tug10WorkflowVersion: Int? = null,
+    @SerializedName("tug8_workflow_version") val tug8WorkflowVersion: Int? = null,
+    @SerializedName("tug8_workflow_stage") val tug8WorkflowStage: String? = null,
+    @SerializedName("tug8_can_sign_stage") val tug8CanSignStage: String? = null,
     @SerializedName("tug9_can_sign_stage") val tug9CanSignStage: String? = null,
+    @SerializedName("tug34_tug4_signatures") val tug34Tug4Signatures: List<Tug34Tug4SignatureTaskDto> = emptyList(),
+    @SerializedName("tug34_tug4_signatures_complete") val tug34Tug4SignaturesComplete: Boolean = false,
+    @SerializedName("tug34_tug4_signatures_error") val tug34Tug4SignaturesError: String? = null,
     @SerializedName("tug9_can_verify") val tug9CanVerify: Boolean = false,
+    @SerializedName("tug8_can_manage") val tug8CanManage: Boolean = false,
+    @SerializedName("recipient_signing_link_available") val recipientSigningLinkAvailable: Boolean = false,
     @SerializedName("recipient_name") val recipientName: String?,
+    @SerializedName("recipient_signer_snapshot") val recipientSignerSnapshot: RecipientSignerSnapshotDto? = null,
     @SerializedName("inspector_name") val inspectorName: String?,
     @SerializedName("handed_over_by") val handedOverBy: String?,
     @SerializedName("work_name") val workName: String?,
@@ -71,18 +87,46 @@ data class TransactionDetailDto(
     @SerializedName("sig_verification_url") val verificationSignatureUrl: String?,
     @SerializedName("sig_approval_url") val approvalSignatureUrl: String?,
     @SerializedName("pdf_tug_doc_url") val pdfUrl: String?,
+    @SerializedName("pdf_tug3_url") val pdfTug3Url: String? = null,
     @SerializedName("sig_inspector_signed_url") val inspectorSignatureSignedUrl: String?,
     @SerializedName("sig_recipient_signed_url") val recipientSignatureSignedUrl: String?,
     @SerializedName("sig_warehouse_head_signed_url") val warehouseHeadSignatureSignedUrl: String? = null,
     @SerializedName("sig_verification_signed_url") val verificationSignatureSignedUrl: String?,
     @SerializedName("sig_approval_signed_url") val approvalSignatureSignedUrl: String?,
     @SerializedName("pdf_signed_url") val pdfSignedUrl: String?,
+    @SerializedName("pdf_tug3_signed_url") val pdfTug3SignedUrl: String? = null,
+    @SerializedName("project_category") val projectCategory: String? = null,
+    @SerializedName("tug34_stock_posted_at") val tug34StockPostedAt: String? = null,
+    @SerializedName("wa_notification_status") val waNotificationStatus: String? = null,
+    @SerializedName("wa_last_sent_at") val waLastSentAt: String? = null,
     @SerializedName("vendors") val vendor: VendorNameDto?,
     @SerializedName("source_warehouse") val sourceWarehouse: WarehouseNameDto?,
     @SerializedName("target_warehouse") val targetWarehouse: WarehouseNameDto?,
+    @SerializedName("source_warehouse_id") val sourceWarehouseId: String? = null,
+    @SerializedName("target_warehouse_id") val targetWarehouseId: String? = null,
     @SerializedName("operational_units") val operationalUnit: OperationalUnitNameDto?,
     @SerializedName("transaction_items") val items: List<TransactionDetailItemDto> = emptyList(),
     @SerializedName("transaction_audit_events") val auditEvents: List<TransactionAuditEventDto> = emptyList()
+) {
+    val id: String get() = _id.orEmpty()
+    val docType: String get() = _docType.orEmpty()
+}
+
+data class RecipientSignerSnapshotDto(
+    @SerializedName("name") val name: String?,
+    @SerializedName("role_title") val roleTitle: String?,
+    @SerializedName("workplace") val workplace: String?,
+    @SerializedName("signed_at") val signedAt: String?
+)
+
+data class Tug34Tug4SignatureTaskDto(
+    @SerializedName("stage") val stage: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("role_title") val roleTitle: String,
+    @SerializedName("signed") val signed: Boolean,
+    @SerializedName("can_sign") val canSign: Boolean,
+    @SerializedName("can_create_link") val canCreateLink: Boolean = false,
+    @SerializedName("signed_at") val signedAt: String? = null
 )
 
 data class TransactionDetailItemDto(
@@ -105,19 +149,23 @@ data class TransactionMaterialDto(
 )
 
 data class OperationalUnitNameDto(
-    @SerializedName("unit_name") val name: String
+    @SerializedName("unit_name") val name: String?
 )
 
 data class TransactionAuditEventDto(
-    @SerializedName("id") val id: String,
-    @SerializedName("event_type") val eventType: String,
-    @SerializedName("reason") val reason: String?,
-    @SerializedName("created_at") val createdAt: String,
-    @SerializedName("actor") val actor: AuditActorDto?
-)
+    @SerializedName("id") private val _id: String? = null,
+    @SerializedName("event_type") private val _eventType: String? = null,
+    @SerializedName("reason") val reason: String? = null,
+    @SerializedName("created_at") private val _createdAt: String? = null,
+    @SerializedName("actor") val actor: AuditActorDto? = null
+) {
+    val id: String get() = _id.orEmpty()
+    val eventType: String get() = _eventType.orEmpty()
+    val createdAt: String get() = _createdAt.orEmpty()
+}
 
 data class AuditActorDto(
-    @SerializedName("full_name") val fullName: String?
+    @SerializedName("full_name") val fullName: String? = null
 )
 
 data class TransactionQrResponse(
@@ -126,12 +174,18 @@ data class TransactionQrResponse(
 )
 
 data class TransactionQrDto(
-    @SerializedName("format") val format: String,
-    @SerializedName("payload") val payload: String,
-    @SerializedName("transaction_id") val transactionId: String,
-    @SerializedName("doc_number") val docNumber: String,
-    @SerializedName("doc_type") val docType: String
-)
+    @SerializedName("format") private val _format: String? = null,
+    @SerializedName("payload") private val _payload: String? = null,
+    @SerializedName("transaction_id") private val _transactionId: String? = null,
+    @SerializedName("doc_number") private val _docNumber: String? = null,
+    @SerializedName("doc_type") private val _docType: String? = null
+) {
+    val format: String get() = _format.orEmpty()
+    val payload: String get() = _payload.orEmpty()
+    val transactionId: String get() = _transactionId.orEmpty()
+    val docNumber: String get() = _docNumber.orEmpty()
+    val docType: String get() = _docType.orEmpty()
+}
 
 data class TransactionWorkflowResponse(
     @SerializedName("success") val success: Boolean,
@@ -139,14 +193,24 @@ data class TransactionWorkflowResponse(
     @SerializedName("transaction") val transaction: TransactionWorkflowResultDto?
 )
 
+data class RecipientSigningLinkResponse(
+    @SerializedName("success") val success: Boolean,
+    @SerializedName("url") val url: String?,
+    @SerializedName("expires_at") val expiresAt: String?
+)
+
 data class TransactionWorkflowResultDto(
-    @SerializedName("id") val id: String,
-    @SerializedName("doc_number") val docNumber: String?,
-    @SerializedName("status") val status: String,
+    @SerializedName("id") private val _id: String? = null,
+    @SerializedName("doc_number") val docNumber: String? = null,
+    @SerializedName("status") val status: String? = null,
     @SerializedName("correction_stage") val correctionStage: String? = null,
     @SerializedName("correction_resume_status") val correctionResumeStatus: String? = null,
-    @SerializedName("pdf_signed_url") val pdfSignedUrl: String? = null
-)
+    @SerializedName("pdf_signed_url") val pdfSignedUrl: String? = null,
+    @SerializedName("wa_notification_status") val waNotificationStatus: String? = null,
+    @SerializedName("wa_last_sent_at") val waLastSentAt: String? = null
+) {
+    val id: String get() = _id.orEmpty()
+}
 
 data class TransactionPhotoUploadResponse(
     @SerializedName("success") val success: Boolean,
@@ -161,17 +225,25 @@ data class TransactionSignatureConfirmationResponse(
 )
 
 data class TransactionPhotoDto(
-    @SerializedName("signed_url") val signedUrl: String,
-    @SerializedName("expires_in") val expiresIn: Int
-)
+    @SerializedName("signed_url") private val _signedUrl: String? = null,
+    @SerializedName("expires_in") val expiresIn: Int = 0
+) {
+    val signedUrl: String get() = _signedUrl.orEmpty()
+}
 
 data class VendorNameDto(
-    @SerializedName("name") val name: String
-)
+    @SerializedName("name") private val _name: String? = null
+) {
+    val name: String get() = _name.orEmpty()
+}
 
 data class WarehouseNameDto(
-    @SerializedName("name") val name: String
-)
+    @SerializedName("id") private val _id: String? = null,
+    @SerializedName("name") private val _name: String? = null
+) {
+    val id: String get() = _id.orEmpty()
+    val name: String get() = _name.orEmpty()
+}
 
 data class InventoryStockResponse(
     @SerializedName("success") val success: Boolean,
@@ -182,10 +254,12 @@ data class InventoryStockResponse(
 )
 
 data class InventoryStockItemDto(
-    @SerializedName("id") val id: String,
-    @SerializedName("warehouse_id") val warehouseId: String?,
-    @SerializedName("current_stock") val currentStock: Double,
-    @SerializedName("safety_stock") val safetyStock: Double,
-    @SerializedName("warehouses") val warehouses: WarehouseNameDto?,
-    @SerializedName("items") val items: MaterialItemDto?
-)
+    @SerializedName("id") private val _id: String? = null,
+    @SerializedName("warehouse_id") val warehouseId: String? = null,
+    @SerializedName("current_stock") val currentStock: Double = 0.0,
+    @SerializedName("safety_stock") val safetyStock: Double = 0.0,
+    @SerializedName("warehouses") val warehouses: WarehouseNameDto? = null,
+    @SerializedName("items") val items: MaterialItemDto? = null
+) {
+    val id: String get() = _id.orEmpty()
+}

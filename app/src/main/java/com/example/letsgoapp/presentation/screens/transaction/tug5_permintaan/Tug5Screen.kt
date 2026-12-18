@@ -5,7 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,9 +17,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.letsgoapp.core.network.ApiClient
+import com.example.letsgoapp.core.network.ApiErrorMessage
 import com.example.letsgoapp.data.remote.dto.CreateTransactionRequest
 import com.example.letsgoapp.data.remote.dto.MaterialItemDto
 import com.example.letsgoapp.data.remote.dto.TransactionItemRequest
+import com.example.letsgoapp.presentation.components.TransactionSuccessDialog
+import com.example.letsgoapp.presentation.screens.transaction.TugHeroCard
+import com.example.letsgoapp.presentation.screens.transaction.TugPageBackground
+import com.example.letsgoapp.presentation.screens.transaction.TugUiBlue
 import com.example.letsgoapp.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -32,19 +38,19 @@ fun Tug5Screen(
     val isDarkMode = LocalIsDarkMode.current
     val textColor = if (isDarkMode) PlnDarkTextPrimary else PlnTextDark
     val mutedColor = if (isDarkMode) PlnDarkTextMuted else Color(0xFF64748B)
-    val cardColor = if (isDarkMode) PlnDarkSurface else Color.White
+    val cardColor = MaterialTheme.colorScheme.surface
     val borderColor = if (isDarkMode) PlnDarkBorder else PlnGrayBorder
     val textFieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = PlnVibrantCyan,
+        focusedBorderColor = TugUiBlue,
         unfocusedBorderColor = borderColor,
         focusedTextColor = textColor,
         unfocusedTextColor = textColor,
-        focusedLabelColor = PlnVibrantCyan,
+        focusedLabelColor = TugUiBlue,
         unfocusedLabelColor = mutedColor,
         focusedPlaceholderColor = mutedColor,
         unfocusedPlaceholderColor = mutedColor,
-        focusedContainerColor = if (isDarkMode) Color(0xFF151E2E) else Color.White,
-        unfocusedContainerColor = if (isDarkMode) Color(0xFF151E2E) else Color.White
+        focusedContainerColor = cardColor,
+        unfocusedContainerColor = cardColor
     )
     val coroutineScope = rememberCoroutineScope()
     var pemohonName by remember(userName) { mutableStateOf(userName) }
@@ -57,6 +63,7 @@ fun Tug5Screen(
     var itemMenuExpanded by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var successMessage by remember { mutableStateOf<String?>(null) }
+    var showSuccessDialog by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(itemQuery) {
@@ -72,27 +79,27 @@ fun Tug5Screen(
                 errorMessage = "Katalog barang belum dapat dimuat."
             }
         } catch (error: Exception) {
-            errorMessage = error.localizedMessage ?: "Katalog barang belum dapat dimuat."
+            errorMessage = ApiErrorMessage.fromThrowable(error, "Katalog barang belum dapat dimuat.")
         }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Permintaan Barang (TUG 5)", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+                title = { Text("Buat transaksi", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = PlnDeepCyan,
+                    containerColor = TugUiBlue,
                     titleContentColor = Color.White,
                     navigationIconContentColor = Color.White
                 )
             )
         },
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = TugPageBackground(),
         bottomBar = {
             Surface(
                 color = cardColor,
@@ -123,12 +130,13 @@ fun Tug5Screen(
                                     )
                                     val res = ApiClient.apiService.createTransaction(req)
                                     if (res.isSuccessful && res.body()?.success == true) {
-                                        successMessage = res.body()?.message ?: "Permintaan TUG 5 terkirim ke Gudang!"
+                                        successMessage = res.body()?.message ?: "Permintaan TUG 5 berhasil diajukan ke Gudang!"
+                                        showSuccessDialog = true
                                     } else {
                                         errorMessage = res.body()?.message ?: "Gagal submit permintaan"
                                     }
                                 } catch (e: Exception) {
-                                    errorMessage = "Error koneksi: ${e.localizedMessage}"
+                                    errorMessage = ApiErrorMessage.fromThrowable(e, "Gagal mengirim permintaan.")
                                 } finally {
                                     isLoading = false
                                 }
@@ -138,7 +146,7 @@ fun Tug5Screen(
                             .fillMaxWidth()
                             .height(48.dp),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PlnVibrantCyan),
+                        colors = ButtonDefaults.buttonColors(containerColor = TugUiBlue),
                         enabled = !isLoading && selectedItem != null && quantity > 0
                     ) {
                         if (isLoading) {
@@ -155,7 +163,7 @@ fun Tug5Screen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .background(if (isDarkMode) PlnDarkBackground else PlnGraySurface)
+                .background(TugPageBackground())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -173,18 +181,26 @@ fun Tug5Screen(
                 }
             }
 
+            item {
+                TugHeroCard(
+                    title = "Permintaan Barang",
+                    subtitle = "TUG 5 • Ajukan kebutuhan material",
+                    icon = Icons.Default.Bolt
+                )
+            }
+
             // Identitas Pemohon
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = cardColor),
-                    shape = RoundedCornerShape(14.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Identitas Pemohon Lapangan", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PlnDeepCyan)
+                        Text("Identitas Pemohon Lapangan", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TugUiBlue)
 
                         OutlinedTextField(
                             value = pemohonName,
@@ -213,14 +229,14 @@ fun Tug5Screen(
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(14.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Material yang Diajukan", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PlnDeepCyan)
+                        Text("Material yang Diajukan", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TugUiBlue)
 
                         ExposedDropdownMenuBox(
                             expanded = itemMenuExpanded,
@@ -270,9 +286,9 @@ fun Tug5Screen(
                                     .background(PlnIceBlue)
                                     .padding(12.dp)
                             ) {
-                                Text(item.itemCode, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = PlnVibrantCyan)
+                                Text(item.itemCode, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TugUiBlue)
                                 Text(item.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                Text("Estimasi Biaya: Rp ${item.standardPrice} / ${item.unitOfMeasure}", fontSize = 11.sp, color = PlnTextMuted)
+                                Text("Estimasi Biaya: Rp ${item.standardPrice} / ${item.unitOfMeasure}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
 
@@ -281,13 +297,13 @@ fun Tug5Screen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Jumlah Pengajuan (pcs):", fontSize = 12.sp, color = PlnTextMuted)
+                            Text("Jumlah Pengajuan (pcs):", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FilledTonalIconButton(
                                     onClick = { if (quantity > 1) quantity -= 1 },
                                     modifier = Modifier.size(30.dp)
                                 ) { Text("-") }
-                                Text(quantity.toInt().toString(), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PlnDeepCyan)
+                                Text(quantity.toInt().toString(), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TugUiBlue)
                                 FilledTonalIconButton(
                                     onClick = { quantity += 1 },
                                     modifier = Modifier.size(30.dp)
@@ -307,5 +323,30 @@ fun Tug5Screen(
                 }
             }
         }
+    }
+
+    if (showSuccessDialog) {
+        TransactionSuccessDialog(
+            title = "Permintaan Berhasil Terkirim!",
+            message = "Permintaan material TUG 5 telah berhasil diajukan dan diteruskan ke petugas gudang untuk ditindaklanjuti.",
+            onDismiss = {
+                showSuccessDialog = false
+                onNavigateBack()
+            },
+            onPrimaryAction = {
+                showSuccessDialog = false
+                onNavigateBack()
+            },
+            primaryButtonText = "Kembali ke Beranda",
+            secondaryButtonText = "Buat Permintaan Lain",
+            onSecondaryAction = {
+                showSuccessDialog = false
+                selectedItem = null
+                itemQuery = ""
+                notes = ""
+                quantity = 1.0
+                successMessage = null
+            }
+        )
     }
 }
